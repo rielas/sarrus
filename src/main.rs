@@ -1,4 +1,3 @@
-use dashmap::DashMap;
 use itertools::Itertools;
 use std::sync::Arc;
 
@@ -9,24 +8,36 @@ type Board = [Digit; 9];
 #[derive(Clone, Debug)]
 struct GameState {
     board: Board,
-    is_pos_player_turn: bool,
     moves_made: Vec<Move>,
 }
 
 impl GameState {
     fn new(board: Board) -> Self {
-        let non_zero = board.iter().filter(|&&x| x != 0).cloned().collect::<Vec<Digit>>();
-        assert!(non_zero.iter().all(|&x| x >= 1 && x <= 9), "Numbers must be between 1 and 9");
-        assert!(non_zero.iter().unique().count() == non_zero.len(), "Numbers must be unique except 0");
+        let non_zero = board
+            .iter()
+            .filter(|&&x| x != 0)
+            .cloned()
+            .collect::<Vec<Digit>>();
+        assert!(
+            non_zero.iter().all(|&x| x >= 1 && x <= 9),
+            "Numbers must be between 1 and 9"
+        );
+        assert!(
+            non_zero.iter().unique().count() == non_zero.len(),
+            "Numbers must be unique except 0"
+        );
         GameState {
             board,
-            is_pos_player_turn: board.iter().filter(|&&x| x != 0).count() % 2 == 0,
             moves_made: Vec::new(),
         }
     }
 
     fn is_game_over(&self) -> bool {
         self.board.iter().all(|&x| x != 0)
+    }
+
+    fn is_pos_player_turn(&self) -> bool {
+        self.board.iter().filter(|&&x| x != 0).count() % 2 == 0
     }
 
     fn get_determinant(&self) -> Option<i32> {
@@ -40,13 +51,45 @@ impl GameState {
     fn make_move(&self, position: usize, number: i32) -> GameState {
         let mut new_state = self.clone();
         new_state.board[position] = number;
-        new_state.is_pos_player_turn = new_state.board.iter().filter(|&&x| x != 0).count() % 2 == 0;
         new_state.moves_made.push((position, number));
         new_state
     }
 
     fn left_numbers(&self) -> Vec<Digit> {
         (1..=9).filter(|n| !self.board.contains(n)).collect()
+    }
+
+    fn get_emoji(number: Digit) -> String {
+        match number {
+            1 => "1️⃣ ".to_string(),
+            2 => "2️⃣ ".to_string(),
+            3 => "3️⃣ ".to_string(),
+            4 => "4️⃣ ".to_string(),
+            5 => "5️⃣ ".to_string(),
+            6 => "6️⃣ ".to_string(),
+            7 => "7️⃣ ".to_string(),
+            8 => "8️⃣ ".to_string(),
+            9 => "9️⃣ ".to_string(),
+            _ => "⬜".to_string(),
+        }
+    }
+
+    fn report_state(&self) {
+        for row in self.board.chunks(3) {
+            let row_str: String = row.iter().map(|&x| Self::get_emoji(x)).collect();
+            println!("{}", row_str);
+        }
+
+        if let Some(det) = self.get_determinant() {
+            println!("Determinant: {}", det);
+        } else {
+            let player = if self.is_pos_player_turn() {
+                "Positive"
+            } else {
+                "Negative"
+            };
+            println!("It's {} player's turn.", player);
+        }
     }
 }
 
@@ -66,96 +109,158 @@ fn create_memo_table() -> MemoTable {
         .into()
 }
 
-fn find_best_move_with_memo(state: &GameState, memo: &MemoTable) -> Option<(usize, i32)> {
-    let left_numbers = state.left_numbers();
+trait Player {
+    fn get_move(&self, state: &GameState) -> Option<(usize, i32)>;
+}
 
-    if left_numbers.is_empty() {
-        println!("No moves left");
-        println!("Determinant: {:?}", state.get_determinant());
-        return None;
+struct BruteForce {
+    memo: MemoTable,
+}
+
+impl BruteForce {
+    fn new() -> Self {
+        Self {
+            memo: create_memo_table(),
+        }
     }
 
-    let mut best_move_score = 0;
-    let mut worst_move_score = 0;
-    let mut best_det = if state.is_pos_player_turn {
-        i32::MIN
-    } else {
-        i32::MAX
-    };
-    let mut best_move: Option<(usize, i32)> = None;
-    let mut worst_move: Option<(usize, i32)> = None;
+    fn find_best_move_with_memo(state: &GameState, memo: &MemoTable) -> Option<(usize, i32)> {
+        let left_numbers = state.left_numbers();
 
-    for (i, &value) in state.board.iter().enumerate() {
-        if value != 0 {
-            continue;
+        if left_numbers.is_empty() {
+            println!("No moves left");
+            println!("Determinant: {:?}", state.get_determinant());
+            return None;
         }
 
-        for &num in &left_numbers {
-            let mut mask = state.board;
-            mask[i] = num;
-            let mut score = 0;
-            let mut best_move_det = if state.is_pos_player_turn {
-                i32::MIN
-            } else {
-                i32::MAX
-            };
+        let mut best_move_score = 0;
+        let mut worst_move_score = 0;
+        let mut best_det = if state.is_pos_player_turn() {
+            i32::MIN
+        } else {
+            i32::MAX
+        };
+        let mut best_move: Option<(usize, i32)> = None;
+        let mut worst_move: Option<(usize, i32)> = None;
 
-            for (matrix, det) in memo.iter() {
-                if mask.iter().zip(matrix).all(|(m, k)| *m == 0 || *m == *k) {
-                    if state.is_pos_player_turn && *det > 0 || !state.is_pos_player_turn && *det < 0
-                    {
-                        score += 1;
+        for (i, &value) in state.board.iter().enumerate() {
+            if value != 0 {
+                continue;
+            }
 
-                        if *det > best_move_det && state.is_pos_player_turn
-                            || *det < best_move_det && !state.is_pos_player_turn
+            for &num in &left_numbers {
+                if best_move.is_none() {
+                    best_move = Some((i, num));
+                }
+
+                if worst_move.is_none() {
+                    worst_move = Some((i, num));
+                }
+
+                let mut mask = state.board;
+                mask[i] = num;
+                let mut score = 0;
+                let mut best_move_det = if state.is_pos_player_turn() {
+                    i32::MIN
+                } else {
+                    i32::MAX
+                };
+
+                for (matrix, det) in memo.iter() {
+                    if mask.iter().zip(matrix).all(|(m, k)| *m == 0 || *m == *k) {
+                        if state.is_pos_player_turn() && *det > 0
+                            || !state.is_pos_player_turn() && *det < 0
                         {
-                            best_move_det = *det;
+                            score += 1;
+
+                            if *det > best_move_det && state.is_pos_player_turn()
+                                || *det < best_move_det && !state.is_pos_player_turn()
+                            {
+                                best_move_det = *det;
+                            }
                         }
                     }
                 }
-            }
 
-            if score > best_move_score
-                || (score == best_move_score
-                    && (best_move_det > best_det && state.is_pos_player_turn
-                        || best_move_det < best_det && !state.is_pos_player_turn))
-            {
-                println!(
-                    "  New best move: Place {num} at pos {i} → score: {score} with det: {best_move_det} (previous best: {best_move_score} with det {best_det})",
-                );
-                best_move_score = score;
-                best_det = best_move_det;
-                best_move = Some((i, num));
-            }
+                if score > best_move_score
+                    || (score == best_move_score
+                        && (best_move_det > best_det && state.is_pos_player_turn()
+                            || best_move_det < best_det && !state.is_pos_player_turn()))
+                {
+                    println!(
+                        "  New best move: Place {num} at pos {i} → score: {score} with det: {best_move_det} (previous best: {best_move_score} with det {best_det})",
+                    );
+                    best_move_score = score;
+                    best_det = best_move_det;
+                    best_move = Some((i, num));
+                }
 
-            if score < worst_move_score {
-                println!(
-                    "  New worst move: Place {} at pos {} → score: {} (previous worst: {})",
-                    num, i, score, worst_move_score
-                );
-                worst_move_score = score;
-                worst_move = Some((i, num));
+                if score < worst_move_score {
+                    println!(
+                        "  New worst move: Place {} at pos {} → score: {} (previous worst: {})",
+                        num, i, score, worst_move_score
+                    );
+                    worst_move_score = score;
+                    worst_move = Some((i, num));
+                }
             }
         }
+
+        println!("\n=== Move Analysis Summary ===");
+
+        if let Some((pos, num)) = best_move {
+            println!(
+                "Best move: Place {} at position {} with score {}",
+                num, pos, best_move_score
+            );
+        }
+
+        if let Some((pos, num)) = worst_move {
+            println!(
+                "Worst move: Place {} at position {} with score {}",
+                num, pos, worst_move_score
+            );
+        }
+
+        best_move
     }
+}
 
-    println!("\n=== Move Analysis Summary ===");
-
-    if let Some((pos, num)) = best_move {
-        println!(
-            "Best move: Place {} at position {} with score {}",
-            num, pos, best_move_score
-        );
+impl Player for BruteForce {
+    fn get_move(&self, state: &GameState) -> Option<(usize, i32)> {
+        Self::find_best_move_with_memo(state, &self.memo)
     }
+}
 
-    if let Some((pos, num)) = worst_move {
-        println!(
-            "Worst move: Place {} at position {} with score {}",
-            num, pos, worst_move_score
-        );
+struct Random {}
+
+impl Player for Random {
+    fn get_move(&self, state: &GameState) -> Option<(usize, i32)> {
+        use rand::seq::SliceRandom;
+        use rand::thread_rng;
+
+        let left_numbers = state.left_numbers();
+        if left_numbers.is_empty() {
+            return None;
+        }
+
+        let empty_positions: Vec<usize> = state
+            .board
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &value)| if value == 0 { Some(i) } else { None })
+            .collect();
+
+        if empty_positions.is_empty() {
+            return None;
+        }
+
+        let mut rng = thread_rng();
+        let random_position = *empty_positions.choose(&mut rng)?;
+        let random_number = *left_numbers.choose(&mut rng)?;
+
+        Some((random_position, random_number))
     }
-
-    best_move
 }
 
 fn calculate_determinant(data: &[Digit]) -> Digit {
@@ -173,8 +278,29 @@ fn calculate_determinant(data: &[Digit]) -> Digit {
 }
 
 fn main() {
-    let memo = create_memo_table();
-    find_best_move_with_memo(&GameState::new([0, 0, 0, 0, 0, 0, 0, 0, 0]), &memo);
+    let player_2 = BruteForce::new();
+    let player_1 = Random {};
+    let mut state = GameState::new([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+    while !state.is_game_over() {
+        if let Some(move1) = player_1.get_move(&state) {
+            state = state.make_move(move1.0, move1.1);
+            state.report_state();
+
+            if state.is_game_over() {
+                break;
+            }
+        }
+
+        if let Some(move2) = player_2.get_move(&state) {
+            state = state.make_move(move2.0, move2.1);
+            state.report_state();
+
+            if state.is_game_over() {
+                break;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
