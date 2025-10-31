@@ -1,17 +1,23 @@
 use dashmap::DashMap;
+use itertools::Itertools;
 use std::sync::Arc;
 
 type Digit = i32;
+type Move = (usize, Digit);
+type Board = [Digit; 9];
 
 #[derive(Clone, Debug)]
 struct GameState {
-    board: [Digit; 9], // 0 means empty, 1-9 are placed digits
+    board: Board,
     is_pos_player_turn: bool,
-    moves_made: Vec<(usize, Digit)>,
+    moves_made: Vec<Move>,
 }
 
 impl GameState {
-    fn new(board: [Digit; 9]) -> Self {
+    fn new(board: Board) -> Self {
+        let non_zero = board.iter().filter(|&&x| x != 0).cloned().collect::<Vec<Digit>>();
+        assert!(non_zero.iter().all(|&x| x >= 1 && x <= 9), "Numbers must be between 1 and 9");
+        assert!(non_zero.iter().unique().count() == non_zero.len(), "Numbers must be unique except 0");
         GameState {
             board,
             is_pos_player_turn: board.iter().filter(|&&x| x != 0).count() % 2 == 0,
@@ -152,9 +158,7 @@ fn find_best_move_with_memo(state: &GameState, memo: &MemoTable) -> Option<(usiz
     best_move
 }
 
-fn calculate_determinant(data: &[i32]) -> i32 {
-    // Calculate determinant of 3x3 matrix
-    // det = a(ei - fh) - b(di - fg) + c(dh - eg)
+fn calculate_determinant(data: &[Digit]) -> Digit {
     let a = data[0];
     let b = data[1];
     let c = data[2];
@@ -190,6 +194,12 @@ mod tests {
 
         let state = GameState::new([1, 2, 3, 4, 5, 0, 7, 8, 9]);
         assert!(!state.is_game_over());
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_non_unique_numbers_panics() {
+        let _state = GameState::new([1, 2, 2, 4, 5, 6, 7, 8, 9]);
     }
 
     #[test]
