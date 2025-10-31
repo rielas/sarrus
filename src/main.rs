@@ -4,21 +4,19 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 struct GameState {
     board: [i32; 9], // 0 means empty, 1-9 are placed digits
-    available_numbers: Vec<i32>,
-    is_player1_turn: bool,
+    is_pos_player_turn: bool,
 }
 
 impl GameState {
     fn new(board: [i32; 9]) -> Self {
         GameState {
             board,
-            available_numbers: (1..=9).filter(|&n| !board.contains(&n)).collect(),
-            is_player1_turn: board.iter().filter(|&&x| x != 0).count() % 2 == 0,
+            is_pos_player_turn: board.iter().filter(|&&x| x != 0).count() % 2 == 0,
         }
     }
 
     fn is_game_over(&self) -> bool {
-        self.available_numbers.is_empty()
+        self.board.iter().all(|&x| x != 0)
     }
 
     fn get_determinant(&self) -> Option<i32> {
@@ -32,227 +30,94 @@ impl GameState {
     fn make_move(&self, position: usize, number: i32) -> GameState {
         let mut new_state = self.clone();
         new_state.board[position] = number;
-        new_state.available_numbers.retain(|&x| x != number);
-        new_state.is_player1_turn = !new_state.is_player1_turn;
+        new_state.is_pos_player_turn = !new_state.is_pos_player_turn;
         new_state
     }
-
-    fn get_possible_moves(&self) -> Vec<(usize, i32)> {
-        let mut moves = Vec::new();
-
-        for pos in 0..9 {
-            if self.board[pos] == 0 {
-                // Empty position
-                for &num in &self.available_numbers {
-                    moves.push((pos, num));
-                }
-            }
-        }
-
-        moves
-    }
 }
 
-type MemoTable = Arc<DashMap<[i32; 9], i32>>;
+type MemoTable = Arc<Vec<([i32; 9], i32)>>;
 
 fn create_memo_table() -> MemoTable {
-    Arc::new(DashMap::new())
-}
-
-fn minimax_with_memo(state: &GameState, depth: i32, is_maximizing: bool, memo: &MemoTable) -> i32 {
-    let filled_positions = state.board.iter().filter(|&&x| x != 0).count();
-
-    if filled_positions <= 3 {
-        if let Some(cached_result) = memo.get(&state.board) {
-            return *cached_result;
-        }
-    }
-
-    if state.is_game_over() {
-        let result = if let Some(det) = state.get_determinant() {
-            if det > 0 {
-                1000 - depth
-            }
-            // Prefer shorter wins
-            else if det < 0 {
-                -1000 + depth
-            }
-            // Prefer longer losses
-            else {
-                0
-            }
-        } else {
-            0
-        };
-
-        if filled_positions <= 3 {
-            memo.insert(state.board, result);
-        }
-
-        return result;
-    }
-
-    let moves = state.get_possible_moves();
-
-    let result = if is_maximizing {
-        let mut max_eval = i32::MIN;
-
-        for (pos, num) in moves {
-            let new_state = state.make_move(pos, num);
-            let eval = minimax_with_memo(&new_state, depth + 1, false, memo);
-            max_eval = max_eval.max(eval);
-        }
-
-        max_eval
-    } else {
-        let mut min_eval = i32::MAX;
-
-        for (pos, num) in moves {
-            let new_state = state.make_move(pos, num);
-            let eval = minimax_with_memo(&new_state, depth + 1, true, memo);
-            min_eval = min_eval.min(eval);
-        }
-
-        min_eval
-    };
-
-    if filled_positions <= 3 {
-        memo.insert(state.board, result);
-    }
-
-    result
+    use itertools::Itertools;
+    [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        .iter()
+        .permutations(9)
+        .map(|perm| {
+            let vec: Vec<i32> = perm.into_iter().copied().collect();
+            let det = calculate_determinant(&vec);
+            (vec.try_into().unwrap(), det)
+        })
+        .collect::<Vec<([i32; 9], i32)>>()
+        .into()
 }
 
 fn find_best_move_with_memo(state: &GameState, memo: &MemoTable) -> Option<(usize, i32)> {
-    let moves = state.get_possible_moves();
-    let total_moves = moves.len();
-    let mut best_move = None;
-    let mut best_value = i32::MIN;
+    let left_numbers: Vec<i32> = (1..=9).filter(|n| !state.board.contains(n)).collect();
+    dbg!(&left_numbers);
 
-    println!("  Analyzing {} possible first-order moves...", total_moves);
-
-    for (i, (pos, num)) in moves.iter().enumerate() {
-        let new_state = state.make_move(*pos, *num);
-        let move_value = minimax_with_memo(&new_state, 0, false, memo);
-
-        if move_value > best_value {
-            best_value = move_value;
-            best_move = Some((*pos, *num));
-        }
-
-        println!(
-            "    Move {}/{}: Place {} at pos {} → score: {} (best so far: {})",
-            i + 1,
-            total_moves,
-            num,
-            pos,
-            move_value,
-            best_value
-        );
+    if left_numbers.is_empty() {
+        println!("No moves left");
+        println!("Determinant: {:?}", state.get_determinant());
+        return None;
     }
 
-    println!("  Analysis complete. Best move has score: {}", best_value);
+    let mut best_move_score = 0;
+    let mut worst_move_score = i32::MAX;
+    let mut best_move: Option<(usize, i32)> = None;
+    let mut worst_move: Option<(usize, i32)> = None;
+
+    for (i, &value) in state.board.iter().enumerate() {
+        if value != 0 {
+            continue;
+        }
+
+        for &num in &left_numbers {
+            let mut mask = state.board;
+            mask[i] = num;
+            let mut score = 0;
+
+            for (matrix, det) in memo.iter() {
+                if mask.iter().zip(matrix).all(|(m, k)| *m == 0 || *m == *k) {
+                    if state.is_pos_player_turn && *det > 0 || !state.is_pos_player_turn && *det < 0
+                    {
+                        score += 1;
+                    }
+                }
+            }
+
+            if score > best_move_score {
+                println!(
+                    "  New best move: Place {} at pos {} → score: {} (previous best: {})",
+                    num, i, score, best_move_score
+                );
+                best_move_score = score;
+                best_move = Some((i, num));
+            }
+
+            if score < worst_move_score {
+                println!(
+                    "  New worst move: Place {} at pos {} → score: {} (previous worst: {})",
+                    num, i, score, if worst_move_score == i32::MAX { 0 } else { worst_move_score }
+                );
+                worst_move_score = score;
+                worst_move = Some((i, num));
+            }
+        }
+    }
+
+    println!("\n=== Move Analysis Summary ===");
+    if let Some((pos, num)) = best_move {
+        println!("Best move: Place {} at position {} with score {}", num, pos, best_move_score);
+    }
+    if let Some((pos, num)) = worst_move {
+        println!("Worst move: Place {} at position {} with score {}", num, pos, worst_move_score);
+    }
+    println!("Score difference: {}", best_move_score - worst_move_score);
+
     best_move
 }
 
-fn count_outcomes_with_memo(state: &GameState, memo: &MemoTable) -> (i32, i32, i32) {
-    if state.is_game_over() {
-        if let Some(det) = state.get_determinant() {
-            if det > 0 {
-                return (1, 0, 0);
-            }
-            if det < 0 {
-                return (0, 1, 0);
-            }
-            return (0, 0, 1);
-        }
-        return (0, 0, 0);
-    }
-
-    let moves = state.get_possible_moves();
-    let mut total_positive = 0;
-    let mut total_negative = 0;
-    let mut total_zero = 0;
-
-    for (pos, num) in moves {
-        let new_state = state.make_move(pos, num);
-        let (pos_count, neg_count, zero_count) = count_outcomes_with_memo(&new_state, memo);
-        total_positive += pos_count;
-        total_negative += neg_count;
-        total_zero += zero_count;
-    }
-
-    (total_positive, total_negative, total_zero)
-}
-
-fn play_optimal_game_parallel() -> Vec<(usize, i32, bool)> {
-    let mut state = GameState::new([1, 2, 0, 0, 0, 0, 0, 0, 0]);
-    let mut moves_history = Vec::new();
-    let memo = create_memo_table();
-
-    while !state.is_game_over() {
-        // Count outcomes before making the move
-        let (positive_outcomes, negative_outcomes, zero_outcomes) =
-            count_outcomes_with_memo(&state, &memo);
-        let total_outcomes = positive_outcomes + negative_outcomes + zero_outcomes;
-
-        println!(
-            "\nTurn {} - Player {}'s turn:",
-            moves_history.len() + 1,
-            if state.is_player1_turn { 1 } else { 2 }
-        );
-        println!("  Possible outcomes: {} total", total_outcomes);
-        println!(
-            "  Positive (Player 1 wins): {} ({:.1}%)",
-            positive_outcomes,
-            if total_outcomes > 0 {
-                100.0 * positive_outcomes as f64 / total_outcomes as f64
-            } else {
-                0.0
-            }
-        );
-        println!(
-            "  Negative (Player 2 wins): {} ({:.1}%)",
-            negative_outcomes,
-            if total_outcomes > 0 {
-                100.0 * negative_outcomes as f64 / total_outcomes as f64
-            } else {
-                0.0
-            }
-        );
-        println!(
-            "  Zero (Draw): {} ({:.1}%)",
-            zero_outcomes,
-            if total_outcomes > 0 {
-                100.0 * zero_outcomes as f64 / total_outcomes as f64
-            } else {
-                0.0
-            }
-        );
-
-        // Print memo table size
-        println!("  Memo table size: {} cached states", memo.len());
-
-        if let Some((pos, num)) = find_best_move_with_memo(&state, &memo) {
-            moves_history.push((pos, num, state.is_player1_turn));
-            state = state.make_move(pos, num);
-
-            println!(
-                "  Chosen move: Place {} at position {} (row {}, col {})",
-                num,
-                pos,
-                pos / 3 + 1,
-                pos % 3 + 1
-            );
-        } else {
-            break;
-        }
-    }
-
-    moves_history
-}
-
-fn calculate_determinant(data: &[i32; 9]) -> i32 {
+fn calculate_determinant(data: &[i32]) -> i32 {
     // Calculate determinant of 3x3 matrix
     // det = a(ei - fh) - b(di - fg) + c(dh - eg)
     let a = data[0];
@@ -269,49 +134,32 @@ fn calculate_determinant(data: &[i32; 9]) -> i32 {
 }
 
 fn main() {
-    println!("Finding optimal strategy for Player 1 (using parallel processing)...");
+    let memo = create_memo_table();
+    find_best_move_with_memo(&GameState::new([4, 1, 3, 8, 5, 2, 9, 7, 6]), &memo);
+}
 
-    let start_time = std::time::Instant::now();
-    let optimal_moves = play_optimal_game_parallel();
-    let elapsed = start_time.elapsed();
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    println!("\nOptimal game sequence (found in {:.2?}):", elapsed);
-    for (i, (pos, num, is_player1)) in optimal_moves.iter().enumerate() {
-        let player = if *is_player1 { "Player 1" } else { "Player 2" };
-        println!(
-            "Move {}: {} places {} at position {} (row {}, col {})",
-            i + 1,
-            player,
-            num,
-            pos,
-            pos / 3 + 1,
-            pos % 3 + 1
-        );
+    #[test]
+    fn test_calculate_determinant() {
+        let matrix = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+        assert_eq!(calculate_determinant(&matrix), 0);
     }
 
-    // Verify the result
-    let mut final_board = [0; 9];
-    for (pos, num, _) in optimal_moves {
-        final_board[pos] = num;
+    #[test]
+    fn test_game_state_is_game_over() {
+        let state = GameState::new([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert!(state.is_game_over());
+
+        let state = GameState::new([1, 2, 3, 4, 5, 0, 7, 8, 9]);
+        assert!(!state.is_game_over());
     }
 
-    let final_det = calculate_determinant(&final_board);
-    println!("\nFinal determinant: {}", final_det);
-    println!("Final board:");
-    for row in 0..3 {
-        println!(
-            "{} {} {}",
-            final_board[row * 3],
-            final_board[row * 3 + 1],
-            final_board[row * 3 + 2]
-        );
-    }
-
-    if final_det > 0 {
-        println!("Player 1 wins with this strategy!");
-    } else if final_det < 0 {
-        println!("Player 2 wins - Player 1 cannot guarantee a win.");
-    } else {
-        println!("Game ends in a draw.");
+    #[test]
+    fn test_create_memo_table() {
+        let memo = create_memo_table();
+        assert_eq!(memo.len(), 362880); // 9! possible permutations
     }
 }
