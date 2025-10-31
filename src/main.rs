@@ -1,9 +1,24 @@
+use core::panic;
 use itertools::Itertools;
 use std::sync::Arc;
 
 type Digit = i32;
 type Move = (usize, Digit);
 type Board = [Digit; 9];
+
+fn get_emoji(number: Digit) -> String {
+        1 => "1️⃣ ".to_string(),
+        2 => "2️⃣ ".to_string(),
+        3 => "3️⃣ ".to_string(),
+        4 => "4️⃣ ".to_string(),
+        5 => "5️⃣ ".to_string(),
+        6 => "6️⃣ ".to_string(),
+        7 => "7️⃣ ".to_string(),
+        8 => "8️⃣ ".to_string(),
+        9 => "9️⃣ ".to_string(),
+        _ => "⬜".to_string(),
+    }
+}
 
 #[derive(Clone, Debug)]
 struct GameState {
@@ -59,24 +74,24 @@ impl GameState {
         (1..=9).filter(|n| !self.board.contains(n)).collect()
     }
 
-    fn get_emoji(number: Digit) -> String {
-        match number {
-            1 => "1️⃣ ".to_string(),
-            2 => "2️⃣ ".to_string(),
-            3 => "3️⃣ ".to_string(),
-            4 => "4️⃣ ".to_string(),
-            5 => "5️⃣ ".to_string(),
-            6 => "6️⃣ ".to_string(),
-            7 => "7️⃣ ".to_string(),
-            8 => "8️⃣ ".to_string(),
-            9 => "9️⃣ ".to_string(),
-            _ => "⬜".to_string(),
+    fn get_possible_moves(&self) -> Vec<Move> {
+        let mut moves = Vec::new();
+        let left_numbers = self.left_numbers();
+
+        for (i, &value) in self.board.iter().enumerate() {
+            if value == 0 {
+                for &num in &left_numbers {
+                    moves.push((i, num));
+                }
+            }
         }
+
+        moves
     }
 
     fn report_state(&self) {
         for row in self.board.chunks(3) {
-            let row_str: String = row.iter().map(|&x| Self::get_emoji(x)).collect();
+            let row_str: String = row.iter().map(|&x| get_emoji(x)).collect();
             println!("{}", row_str);
         }
 
@@ -90,6 +105,32 @@ impl GameState {
             };
             println!("It's {} player's turn.", player);
         }
+    }
+
+    fn report_history(&self) {
+        println!("Game History:");
+
+        let initial_pieces = self.board.iter().filter(|&&x| x != 0).count() - self.moves_made.len();
+        let first_move_is_positive = initial_pieces % 2 == 0;
+
+        for (i, &(pos, num)) in self.moves_made.iter().enumerate() {
+            let player = if (i % 2 == 0) == first_move_is_positive {
+                "Positive"
+            } else {
+                "Negative"
+            };
+            println!(
+                "Move {}: {player} player placed {} at position {pos}",
+                i + 1,
+                get_emoji(num)
+            );
+        }
+
+        self.report_state();
+    }
+
+    fn current_move(&self) -> usize {
+        self.board.iter().filter(|&&x| x != 0).count() + 1
     }
 }
 
@@ -232,6 +273,91 @@ impl Player for BruteForce {
     }
 }
 
+struct MinMax {}
+
+impl MinMax {
+    fn minimax(state: &GameState, is_maximizing_player: bool) -> i32 {
+        println!(
+            "Minimax evaluating state (maximizing: {})",
+            is_maximizing_player
+        );
+
+        if let Some(det) = state.get_determinant() {
+            if !state.is_pos_player_turn() {
+                if det > 0 {
+                    return 1
+                } else if det < 0 {
+                    return -1
+                } else {
+                    return 0
+                };
+            } else {
+                if det < 0 {
+                    return 1
+                } else if det > 0 {
+                    return -1
+                } else {
+                    return 0
+                };
+            }
+        }
+
+        if is_maximizing_player {
+            let mut best_value = i32::MIN;
+
+            for (pos, num) in state.get_possible_moves() {
+                let new_state = state.make_move(pos, num);
+                let value = Self::minimax(&new_state, false);
+                best_value = best_value.max(value);
+            }
+
+            best_value
+        } else {
+            let mut best_value = i32::MAX;
+            
+            for (pos, num) in state.get_possible_moves() {
+                let new_state = state.make_move(pos, num);
+                let value = Self::minimax(&new_state, true);
+                best_value = best_value.min(value);
+            }
+
+            best_value
+        }
+    }
+}
+
+impl Player for MinMax {
+    fn get_move(&self, state: &GameState) -> Option<(usize, i32)> {
+        println!("MinMax evaluating move {}", state.current_move());
+        let moves = state.get_possible_moves();
+
+        if moves.is_empty() {
+            return None;
+        }
+
+        let mut best_move = None;
+        let mut best_value = i32::MIN;
+        let is_pos_turn = state.is_pos_player_turn();
+
+        for (pos, num) in moves {
+            let new_state = state.make_move(pos, num);
+            let value = Self::minimax(&new_state, !is_pos_turn);
+
+            println!(
+                "Evaluated move: Place {} at position {pos} → value: {value}",
+                get_emoji(num)
+            );
+
+            if value > best_value {
+                best_value = value;
+                best_move = Some((pos, num));
+            }
+        }
+
+        best_move
+    }
+}
+
 struct Random {}
 
 impl Player for Random {
@@ -292,6 +418,7 @@ fn run_simulation(games: usize) -> (usize, usize, usize) {
         while !state.is_game_over() {
             if let Some(move1) = player_1.get_move(&state) {
                 state = state.make_move(move1.0, move1.1);
+
                 if state.is_game_over() {
                     break;
                 }
@@ -299,6 +426,7 @@ fn run_simulation(games: usize) -> (usize, usize, usize) {
 
             if let Some(move2) = player_2.get_move(&state) {
                 state = state.make_move(move2.0, move2.1);
+
                 if state.is_game_over() {
                     break;
                 }
@@ -308,6 +436,8 @@ fn run_simulation(games: usize) -> (usize, usize, usize) {
         if let Some(det) = state.get_determinant() {
             if det > 0 {
                 pos_wins += 1;
+                state.report_history();
+                panic!("MinMax should not lose to Random!");
             } else if det < 0 {
                 neg_wins += 1;
             } else {
@@ -382,5 +512,115 @@ mod tests {
         assert_eq!(max_det, 412);
         let min_det = memo.iter().map(|(_, det)| *det).min().unwrap();
         assert_eq!(min_det, -412);
+    }
+
+    #[test]
+    fn test_bruteforce_best_move() {
+        let memo = create_memo_table();
+        let state = GameState::new([0, 0, 0, 0, 7, 0, 0, 0, 0]);
+        let best_move: (usize, i32) = BruteForce::find_best_move_with_memo(&state, &memo).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = BruteForce::find_best_move_with_memo(&state, &memo).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = BruteForce::find_best_move_with_memo(&state, &memo).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = BruteForce::find_best_move_with_memo(&state, &memo).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = BruteForce::find_best_move_with_memo(&state, &memo).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = BruteForce::find_best_move_with_memo(&state, &memo).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = BruteForce::find_best_move_with_memo(&state, &memo).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = BruteForce::find_best_move_with_memo(&state, &memo).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        state.report_state();
+        assert!(state.get_determinant().unwrap() < 0);
+    }
+
+    #[test]
+    fn test_minmax_best_move() {
+        let memo = create_memo_table();
+        let state = GameState::new([0, 0, 0, 0, 7, 0, 0, 0, 0]);
+        let player = MinMax {};
+        let best_move: (usize, i32) = player.get_move(&state).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = player.get_move(&state).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = player.get_move(&state).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = player.get_move(&state).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = player.get_move(&state).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = player.get_move(&state).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = player.get_move(&state).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        let best_move = player.get_move(&state).unwrap();
+        let state = state.make_move(best_move.0, best_move.1);
+        state.report_state();
+        assert!(state.get_determinant().unwrap() < 0);
+    }
+
+    #[test]
+    fn test_minmax_7() {
+        let player = MinMax {};
+        let state = GameState::new([0, 0, 0, 0, 7, 0, 0, 0, 0]);
+        let mut state = state;
+
+        while !state.is_game_over() {
+            if let Some(best_move) = player.get_move(&state) {
+                state = state.make_move(best_move.0, best_move.1);
+            } else {
+                break;
+            }
+        }
+
+        state.report_state();
+        state.report_history();
+        assert!(state.get_determinant().unwrap() < 0);
+    }
+
+    #[test]
+    fn test_minmax_end2() {
+        let player = MinMax {};
+        let state = GameState::new([1, 2, 3, 4, 5, 6, 9, 0, 0]);
+        let mut state = state;
+        let move_neg = player.get_move(&state).unwrap();
+        assert_eq!(move_neg, (7, 8));
+        state = state.make_move(move_neg.0, move_neg.1);
+        let move_pos = player.get_move(&state).unwrap();
+        state = state.make_move(move_pos.0, move_pos.1);
+        assert_eq!(move_pos, (8, 7));
+        state.report_state();
+        state.report_history();
+        assert!(state.get_determinant().unwrap() < 0);
+    }
+
+
+    #[test]
+    fn test_minmax_end3() {
+        let player = MinMax{}; // BruteForce::new();
+        let mut state = GameState::new([1, 2, 3, 4, 5, 6, 0, 0, 0]);
+        let move_pos = player.get_move(&state).unwrap();
+        state = state.make_move(move_pos.0, move_pos.1);
+        assert_eq!(move_pos, (7, 9));
+        let move_neg = player.get_move(&state).unwrap();
+        assert_eq!(move_neg, (6, 7));
+        state = state.make_move(move_neg.0, move_neg.1);
+        let move_pos = player.get_move(&state).unwrap();
+        state = state.make_move(move_pos.0, move_pos.1);
+        assert_eq!(move_pos, (8, 8));
+        state.report_state();
+        state.report_history();
+        assert!(state.get_determinant().unwrap() > 0);
+    }
+
+    #[test]
+    fn test_minmax_function() {
+        let mut state = GameState::new([1, 2, 3, 4, 5, 6, 0, 9, 0]);
+        let value = MinMax::minimax(&state, false);
+        assert_eq!(value, 1);
     }
 }
