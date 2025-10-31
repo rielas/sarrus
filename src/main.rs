@@ -277,29 +277,75 @@ fn calculate_determinant(data: &[Digit]) -> Digit {
     a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
 }
 
+fn run_simulation(games: usize) -> (usize, usize, usize) {
+    let mut pos_wins = 0;
+    let mut neg_wins = 0;
+    let mut draws = 0;
+
+    println!("Running {} simulations...", games);
+
+    for game in 1..=games {
+        let player_2 = BruteForce::new();
+        let player_1 = Random {};
+        let mut state = GameState::new([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        while !state.is_game_over() {
+            if let Some(move1) = player_1.get_move(&state) {
+                state = state.make_move(move1.0, move1.1);
+                if state.is_game_over() {
+                    break;
+                }
+            }
+
+            if let Some(move2) = player_2.get_move(&state) {
+                state = state.make_move(move2.0, move2.1);
+                if state.is_game_over() {
+                    break;
+                }
+            }
+        }
+
+        if let Some(det) = state.get_determinant() {
+            if det > 0 {
+                pos_wins += 1;
+            } else if det < 0 {
+                neg_wins += 1;
+            } else {
+                draws += 1;
+            }
+        }
+
+        if game % 100 == 0 {
+            println!(
+                "Completed {} games - Pos: {}, Neg: {}, Draws: {}",
+                game, pos_wins, neg_wins, draws
+            );
+        }
+    }
+
+    (pos_wins, neg_wins, draws)
+}
+
 fn main() {
-    let player_2 = BruteForce::new();
-    let player_1 = Random {};
-    let mut state = GameState::new([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let (pos_wins, neg_wins, draws) = run_simulation(10000);
 
-    while !state.is_game_over() {
-        if let Some(move1) = player_1.get_move(&state) {
-            state = state.make_move(move1.0, move1.1);
-            state.report_state();
+    println!("\n=== Simulation Results (10000 games) ===");
+    println!(
+        "Positive player wins: {} ({:.1}%)",
+        pos_wins,
+        100.0 * pos_wins as f64 / 10000.0
+    );
+    println!(
+        "Negative player wins: {} ({:.1}%)",
+        neg_wins,
+        100.0 * neg_wins as f64 / 10000.0
+    );
+    println!("Draws: {} ({:.1}%)", draws, 100.0 * draws as f64 / 10000.0);
 
-            if state.is_game_over() {
-                break;
-            }
-        }
-
-        if let Some(move2) = player_2.get_move(&state) {
-            state = state.make_move(move2.0, move2.1);
-            state.report_state();
-
-            if state.is_game_over() {
-                break;
-            }
-        }
+    if neg_wins > 0 {
+        println!("\n🎉 Negative player won {} out of 1000 games!", neg_wins);
+    } else {
+        println!("\n😔 Negative player never.");
     }
 }
 
