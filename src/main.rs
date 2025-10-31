@@ -1,17 +1,21 @@
 use dashmap::DashMap;
 use std::sync::Arc;
 
+type Digit = i32;
+
 #[derive(Clone, Debug)]
 struct GameState {
-    board: [i32; 9], // 0 means empty, 1-9 are placed digits
+    board: [Digit; 9], // 0 means empty, 1-9 are placed digits
     is_pos_player_turn: bool,
+    moves_made: Vec<(usize, Digit)>,
 }
 
 impl GameState {
-    fn new(board: [i32; 9]) -> Self {
+    fn new(board: [Digit; 9]) -> Self {
         GameState {
             board,
             is_pos_player_turn: board.iter().filter(|&&x| x != 0).count() % 2 == 0,
+            moves_made: Vec::new(),
         }
     }
 
@@ -30,8 +34,13 @@ impl GameState {
     fn make_move(&self, position: usize, number: i32) -> GameState {
         let mut new_state = self.clone();
         new_state.board[position] = number;
-        new_state.is_pos_player_turn = !new_state.is_pos_player_turn;
+        new_state.is_pos_player_turn = new_state.board.iter().filter(|&&x| x != 0).count() % 2 == 0;
+        new_state.moves_made.push((position, number));
         new_state
+    }
+
+    fn left_numbers(&self) -> Vec<Digit> {
+        (1..=9).filter(|n| !self.board.contains(n)).collect()
     }
 }
 
@@ -52,8 +61,7 @@ fn create_memo_table() -> MemoTable {
 }
 
 fn find_best_move_with_memo(state: &GameState, memo: &MemoTable) -> Option<(usize, i32)> {
-    let left_numbers: Vec<i32> = (1..=9).filter(|n| !state.board.contains(n)).collect();
-    dbg!(&left_numbers);
+    let left_numbers = state.left_numbers();
 
     if left_numbers.is_empty() {
         println!("No moves left");
@@ -62,7 +70,12 @@ fn find_best_move_with_memo(state: &GameState, memo: &MemoTable) -> Option<(usiz
     }
 
     let mut best_move_score = 0;
-    let mut worst_move_score = i32::MAX;
+    let mut worst_move_score = 0;
+    let mut best_det = if state.is_pos_player_turn {
+        i32::MIN
+    } else {
+        i32::MAX
+    };
     let mut best_move: Option<(usize, i32)> = None;
     let mut worst_move: Option<(usize, i32)> = None;
 
@@ -75,29 +88,44 @@ fn find_best_move_with_memo(state: &GameState, memo: &MemoTable) -> Option<(usiz
             let mut mask = state.board;
             mask[i] = num;
             let mut score = 0;
+            let mut best_move_det = if state.is_pos_player_turn {
+                i32::MIN
+            } else {
+                i32::MAX
+            };
 
             for (matrix, det) in memo.iter() {
                 if mask.iter().zip(matrix).all(|(m, k)| *m == 0 || *m == *k) {
                     if state.is_pos_player_turn && *det > 0 || !state.is_pos_player_turn && *det < 0
                     {
                         score += 1;
+
+                        if *det > best_move_det && state.is_pos_player_turn
+                            || *det < best_move_det && !state.is_pos_player_turn
+                        {
+                            best_move_det = *det;
+                        }
                     }
                 }
             }
 
-            if score > best_move_score {
+            if score > best_move_score
+                || (score == best_move_score
+                    && (best_move_det > best_det && state.is_pos_player_turn
+                        || best_move_det < best_det && !state.is_pos_player_turn))
+            {
                 println!(
-                    "  New best move: Place {} at pos {} → score: {} (previous best: {})",
-                    num, i, score, best_move_score
+                    "  New best move: Place {num} at pos {i} → score: {score} with det: {best_move_det} (previous best: {best_move_score} with det {best_det})",
                 );
                 best_move_score = score;
+                best_det = best_move_det;
                 best_move = Some((i, num));
             }
 
             if score < worst_move_score {
                 println!(
                     "  New worst move: Place {} at pos {} → score: {} (previous worst: {})",
-                    num, i, score, if worst_move_score == i32::MAX { 0 } else { worst_move_score }
+                    num, i, score, worst_move_score
                 );
                 worst_move_score = score;
                 worst_move = Some((i, num));
@@ -106,13 +134,20 @@ fn find_best_move_with_memo(state: &GameState, memo: &MemoTable) -> Option<(usiz
     }
 
     println!("\n=== Move Analysis Summary ===");
+
     if let Some((pos, num)) = best_move {
-        println!("Best move: Place {} at position {} with score {}", num, pos, best_move_score);
+        println!(
+            "Best move: Place {} at position {} with score {}",
+            num, pos, best_move_score
+        );
     }
+
     if let Some((pos, num)) = worst_move {
-        println!("Worst move: Place {} at position {} with score {}", num, pos, worst_move_score);
+        println!(
+            "Worst move: Place {} at position {} with score {}",
+            num, pos, worst_move_score
+        );
     }
-    println!("Score difference: {}", best_move_score - worst_move_score);
 
     best_move
 }
@@ -135,7 +170,7 @@ fn calculate_determinant(data: &[i32]) -> i32 {
 
 fn main() {
     let memo = create_memo_table();
-    find_best_move_with_memo(&GameState::new([4, 1, 3, 8, 5, 2, 9, 7, 6]), &memo);
+    find_best_move_with_memo(&GameState::new([0, 0, 0, 0, 0, 0, 0, 0, 0]), &memo);
 }
 
 #[cfg(test)]
@@ -161,5 +196,9 @@ mod tests {
     fn test_create_memo_table() {
         let memo = create_memo_table();
         assert_eq!(memo.len(), 362880); // 9! possible permutations
+        let max_det = memo.iter().map(|(_, det)| *det).max().unwrap();
+        assert_eq!(max_det, 412);
+        let min_det = memo.iter().map(|(_, det)| *det).min().unwrap();
+        assert_eq!(min_det, -412);
     }
 }
