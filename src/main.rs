@@ -1,5 +1,6 @@
 use dashmap::DashMap;
 use itertools::Itertools;
+use rayon::prelude::*;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -171,6 +172,41 @@ trait Player {
     fn get_move(&self, state: &GameState) -> Option<Move>;
 }
 
+/// How a candidate move looks to the player about to make it: how many
+/// completions of the board still end in their favour, and the best determinant
+/// they could still reach.
+///
+/// `best_det` is normalised to the mover's sign, so on both fields bigger is
+/// better for whoever is to move and the ordering derives correctly. It is
+/// `Digit::MIN` when no completion favours them at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct MoveScore {
+    favourable: usize,
+    best_det: Digit,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MoveAnalysis {
+    best_move: Move,
+    best_score: MoveScore,
+    worst_move: Move,
+    worst_score: MoveScore,
+}
+
+impl MoveAnalysis {
+    fn report(&self) {
+        println!("=== Move Analysis Summary ===");
+        println!(
+            "Best move: Place {} at position {} ({} favourable completions)",
+            self.best_move.1, self.best_move.0, self.best_score.favourable
+        );
+        println!(
+            "Worst move: Place {} at position {} ({} favourable completions)",
+            self.worst_move.1, self.worst_move.0, self.worst_score.favourable
+        );
+    }
+}
+
 struct BruteForce {
     memo: MemoTable,
 }
@@ -182,111 +218,67 @@ impl BruteForce {
         }
     }
 
-    fn find_best_move_with_memo(state: &GameState, memo: &MemoTable) -> Option<Move> {
-        let left_numbers = state.left_numbers();
+    fn score_move(state: &GameState, memo: &MemoTable, (pos, num): Move) -> MoveScore {
+        // Flips the sign of every determinant for the Negative player, so that
+        // "favourable" and "best" mean the same thing for both sides.
+        let sign = if state.is_pos_player_turn() { 1 } else { -1 };
 
-        if left_numbers.is_empty() {
-            println!("No moves left");
-            println!("Determinant: {:?}", state.get_determinant());
-            return None;
-        }
+        let mut mask = state.board;
+        mask[pos] = num;
 
-        let mut best_move_score = 0;
-        let mut worst_move_score = 0;
-        let mut best_det = if state.is_pos_player_turn() {
-            i32::MIN
-        } else {
-            i32::MAX
+        let mut score = MoveScore {
+            favourable: 0,
+            best_det: Digit::MIN,
         };
-        let mut best_move: Option<(usize, i32)> = None;
-        let mut worst_move: Option<(usize, i32)> = None;
 
-        for (i, &value) in state.board.iter().enumerate() {
-            if value != 0 {
+        for (matrix, det) in memo.iter() {
+            if !mask.iter().zip(matrix).all(|(m, k)| *m == 0 || m == k) {
                 continue;
             }
 
-            for &num in &left_numbers {
-                if best_move.is_none() {
-                    best_move = Some((i, num));
-                }
+            let det = sign * det;
 
-                if worst_move.is_none() {
-                    worst_move = Some((i, num));
-                }
-
-                let mut mask = state.board;
-                mask[i] = num;
-                let mut score = 0;
-                let mut best_move_det = if state.is_pos_player_turn() {
-                    i32::MIN
-                } else {
-                    i32::MAX
-                };
-
-                for (matrix, det) in memo.iter() {
-                    if mask.iter().zip(matrix).all(|(m, k)| *m == 0 || *m == *k) {
-                        if state.is_pos_player_turn() && *det > 0
-                            || !state.is_pos_player_turn() && *det < 0
-                        {
-                            score += 1;
-
-                            if *det > best_move_det && state.is_pos_player_turn()
-                                || *det < best_move_det && !state.is_pos_player_turn()
-                            {
-                                best_move_det = *det;
-                            }
-                        }
-                    }
-                }
-
-                if score > best_move_score
-                    || (score == best_move_score
-                        && (best_move_det > best_det && state.is_pos_player_turn()
-                            || best_move_det < best_det && !state.is_pos_player_turn()))
-                {
-                    println!(
-                        "  New best move: Place {num} at pos {i} → score: {score} with det: {best_move_det} (previous best: {best_move_score} with det {best_det})",
-                    );
-                    best_move_score = score;
-                    best_det = best_move_det;
-                    best_move = Some((i, num));
-                }
-
-                if score < worst_move_score {
-                    println!(
-                        "  New worst move: Place {} at pos {} → score: {} (previous worst: {})",
-                        num, i, score, worst_move_score
-                    );
-                    worst_move_score = score;
-                    worst_move = Some((i, num));
-                }
+            if det > 0 {
+                score.favourable += 1;
+                score.best_det = score.best_det.max(det);
             }
         }
 
-        println!("\n=== Move Analysis Summary ===");
+        score
+    }
 
-        if let Some((pos, num)) = best_move {
-            println!(
-                "Best move: Place {} at position {} with score {}",
-                num, pos, best_move_score
-            );
-        }
+    /// Scores every legal move, returning the best and worst for the player to
+    /// move. `None` once the board is full.
+    fn analyse(state: &GameState, memo: &MemoTable) -> Option<MoveAnalysis> {
+        let scored: Vec<(Move, MoveScore)> = state
+            .get_possible_moves()
+            .into_par_iter()
+            .map(|candidate| (candidate, Self::score_move(state, memo, candidate)))
+            .collect();
 
-        if let Some((pos, num)) = worst_move {
-            println!(
-                "Worst move: Place {} at position {} with score {}",
-                num, pos, worst_move_score
-            );
-        }
+        // `reduce` keeps the earlier element on a tie, so the choice does not
+        // depend on the order rayon happened to finish the scores in.
+        let &(best_move, best_score) = scored
+            .iter()
+            .reduce(|best, current| if current.1 > best.1 { current } else { best })?;
 
-        best_move
+        let &(worst_move, worst_score) = scored
+            .iter()
+            .reduce(|worst, current| if current.1 < worst.1 { current } else { worst })
+            .expect("scored is non-empty, the best move was just found in it");
+
+        Some(MoveAnalysis {
+            best_move,
+            best_score,
+            worst_move,
+            worst_score,
+        })
     }
 }
 
 impl Player for BruteForce {
     fn get_move(&self, state: &GameState) -> Option<Move> {
-        Self::find_best_move_with_memo(state, &self.memo)
+        Self::analyse(state, &self.memo).map(|analysis| analysis.best_move)
     }
 }
 
@@ -507,17 +499,13 @@ fn play_game(positive: &dyn Player, negative: &dyn Player) -> GameState {
     state
 }
 
-fn run_simulation(games: usize) -> SimulationResults {
-    // The permutation table costs ~10ms and 14MB to build, so both players are
-    // created once and shared by every game rather than rebuilt inside the loop.
-    let positive = Random {};
-    let negative = BruteForce::new();
+fn run_simulation(games: usize, positive: &dyn Player, negative: &dyn Player) -> SimulationResults {
     let mut results = SimulationResults::default();
 
     println!("Running {} simulations...", games);
 
     for game in 1..=games {
-        let state = play_game(&positive, &negative);
+        let state = play_game(positive, negative);
 
         if let Some(det) = state.get_determinant() {
             results.record(Outcome::from_determinant(det));
@@ -535,7 +523,21 @@ fn run_simulation(games: usize) -> SimulationResults {
 }
 
 fn main() {
-    run_simulation(10000).report();
+    // The permutation table costs ~10ms and 14MB to build, so the players are
+    // created once here and shared by every game rather than rebuilt in the loop.
+    let random = Random {};
+    let brute_force = BruteForce::new();
+
+    // Every one of the 81 opening moves leaves exactly 20008 favourable
+    // completions, so the empty board tells us nothing. One digit placed is
+    // enough to spread the scores out.
+    let opening = GameState::new([0, 0, 0, 0, 7, 0, 0, 0, 0]);
+    opening.report_state();
+    BruteForce::analyse(&opening, &brute_force.memo)
+        .expect("the board is not full")
+        .report();
+
+    run_simulation(10000, &random, &brute_force).report();
 }
 
 #[cfg(test)]
@@ -583,6 +585,31 @@ mod tests {
         }
 
         state
+    }
+
+    /// The worst move used to be whichever candidate was scored first, because
+    /// the comparison that was meant to find it could never fire.
+    #[test]
+    fn test_bruteforce_worst_move_is_actually_the_worst() {
+        let memo = create_memo_table();
+        let state = GameState::new([0, 0, 0, 0, 7, 0, 0, 0, 0]);
+        let analysis = BruteForce::analyse(&state, &memo).unwrap();
+
+        assert_ne!(analysis.best_move, analysis.worst_move);
+        assert!(analysis.worst_score < analysis.best_score);
+
+        for candidate in state.get_possible_moves() {
+            let score = BruteForce::score_move(&state, &memo, candidate);
+            assert!(score >= analysis.worst_score, "{candidate:?} scores lower");
+            assert!(score <= analysis.best_score, "{candidate:?} scores higher");
+        }
+    }
+
+    #[test]
+    fn test_bruteforce_analyse_is_none_on_a_full_board() {
+        let memo = create_memo_table();
+        let state = GameState::new([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert!(BruteForce::analyse(&state, &memo).is_none());
     }
 
     #[test]
