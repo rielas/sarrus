@@ -1,5 +1,5 @@
 use matrix::board::{GameState, Outcome};
-use matrix::players::{BruteForce, Player, Random, play_out};
+use matrix::players::{BruteForce, MinMax, Player, Random, play_out};
 
 #[derive(Debug, Default)]
 struct SimulationResults {
@@ -40,7 +40,11 @@ impl SimulationResults {
             self.neg_wins,
             self.percentage(self.neg_wins)
         );
-        println!("Draws: {} ({:.1}%)", self.draws, self.percentage(self.draws));
+        println!(
+            "Draws: {} ({:.1}%)",
+            self.draws,
+            self.percentage(self.draws)
+        );
     }
 }
 
@@ -70,18 +74,18 @@ fn run_simulation(games: usize, positive: &dyn Player, negative: &dyn Player) ->
 fn main() {
     // The permutation table costs ~10ms and 14MB to build, so the players are
     // created once here and shared by every game rather than rebuilt in the loop.
-    let random = Random {};
-    let brute_force = BruteForce::new();
+    let player_a = MinMax::new(); // Random {};
+    let player_b = Random {}; // BruteForce::new();
 
     // Every one of the 81 opening moves leaves exactly 20008 favourable
     // completions, so the empty board tells us nothing. One digit placed is
     // enough to spread the scores out.
-    let opening = GameState::new([0, 0, 0, 0, 7, 0, 0, 0, 0]);
+    let opening = GameState::new([0, 0, 0, 0, 0, 0, 0, 0, 0]);
     opening.report_state();
-    brute_force
-        .analyse(&opening)
-        .expect("the board is not full")
-        .report();
+    // player_b
+    //     .analyse(&opening)
+    //     .expect("the board is not full")
+    //     .report();
 
-    run_simulation(10000, &random, &brute_force).report();
+    run_simulation(10000, &player_a, &player_b).report();
 }
