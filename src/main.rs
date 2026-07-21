@@ -444,78 +444,98 @@ fn calculate_determinant(data: &[Digit]) -> Digit {
     a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
 }
 
-fn run_simulation(games: usize) -> (usize, usize, usize) {
-    let mut pos_wins = 0;
-    let mut neg_wins = 0;
-    let mut draws = 0;
+#[derive(Debug, Default)]
+struct SimulationResults {
+    played: usize,
+    pos_wins: usize,
+    neg_wins: usize,
+    draws: usize,
+}
+
+impl SimulationResults {
+    fn record(&mut self, outcome: Outcome) {
+        self.played += 1;
+
+        match outcome {
+            Outcome::PositiveWins => self.pos_wins += 1,
+            Outcome::NegativeWins => self.neg_wins += 1,
+            Outcome::Draw => self.draws += 1,
+        }
+    }
+
+    fn percentage(&self, wins: usize) -> f64 {
+        if self.played == 0 {
+            0.0
+        } else {
+            100.0 * wins as f64 / self.played as f64
+        }
+    }
+
+    fn report(&self) {
+        println!("\n=== Simulation Results ({} games) ===", self.played);
+        println!(
+            "Positive player wins: {} ({:.1}%)",
+            self.pos_wins,
+            self.percentage(self.pos_wins)
+        );
+        println!(
+            "Negative player wins: {} ({:.1}%)",
+            self.neg_wins,
+            self.percentage(self.neg_wins)
+        );
+        println!("Draws: {} ({:.1}%)", self.draws, self.percentage(self.draws));
+    }
+}
+
+fn play_game(positive: &dyn Player, negative: &dyn Player) -> GameState {
+    let mut state = GameState::new([0; 9]);
+
+    while !state.is_game_over() {
+        let player = if state.is_pos_player_turn() {
+            positive
+        } else {
+            negative
+        };
+
+        let Some((pos, num)) = player.get_move(&state) else {
+            break;
+        };
+
+        state = state.make_move(pos, num);
+    }
+
+    state
+}
+
+fn run_simulation(games: usize) -> SimulationResults {
+    // The permutation table costs ~10ms and 14MB to build, so both players are
+    // created once and shared by every game rather than rebuilt inside the loop.
+    let positive = Random {};
+    let negative = BruteForce::new();
+    let mut results = SimulationResults::default();
 
     println!("Running {} simulations...", games);
 
     for game in 1..=games {
-        let player_2 = BruteForce::new();
-        let player_1 = Random {};
-        let mut state = GameState::new([0, 0, 0, 0, 0, 0, 0, 0, 0]);
-
-        while !state.is_game_over() {
-            if let Some(move1) = player_1.get_move(&state) {
-                state = state.make_move(move1.0, move1.1);
-
-                if state.is_game_over() {
-                    break;
-                }
-            }
-
-            if let Some(move2) = player_2.get_move(&state) {
-                state = state.make_move(move2.0, move2.1);
-
-                if state.is_game_over() {
-                    break;
-                }
-            }
-        }
+        let state = play_game(&positive, &negative);
 
         if let Some(det) = state.get_determinant() {
-            if det > 0 {
-                pos_wins += 1;
-            } else if det < 0 {
-                neg_wins += 1;
-            } else {
-                draws += 1;
-            }
+            results.record(Outcome::from_determinant(det));
         }
 
         if game % 100 == 0 {
             println!(
                 "Completed {} games - Pos: {}, Neg: {}, Draws: {}",
-                game, pos_wins, neg_wins, draws
+                game, results.pos_wins, results.neg_wins, results.draws
             );
         }
     }
 
-    (pos_wins, neg_wins, draws)
+    results
 }
 
 fn main() {
-    let (pos_wins, neg_wins, draws) = run_simulation(10000);
-
-    println!("\n=== Simulation Results (10000 games) ===");
-    println!(
-        "Positive player wins: {} ({:.1}%)",
-        pos_wins,
-        100.0 * pos_wins as f64 / 10000.0
-    );
-    println!(
-        "Negative player wins: {} ({:.1}%)",
-        neg_wins,
-        100.0 * neg_wins as f64 / 10000.0
-    );
-    println!("Draws: {} ({:.1}%)", draws, 100.0 * draws as f64 / 10000.0);
-
-    if neg_wins > 0 {
-        println!("\n🎉 Negative player won {} out of 1000 games!", neg_wins);
-    } else {
-        println!("\n😔 Negative player never.");
-    }
+    run_simulation(10000).report();
 }
 
 #[cfg(test)]
