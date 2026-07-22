@@ -100,7 +100,11 @@ fn main() {
             .count();
         println!(
             "opening {num}: value {:?}, {holds}/64 replies avoid a Positive win",
-            openings.iter().find(|&&(p, n, _)| p == 4 && n == num).unwrap().2,
+            openings
+                .iter()
+                .find(|&&(p, n, _)| p == 4 && n == num)
+                .unwrap()
+                .2,
         );
     }
 

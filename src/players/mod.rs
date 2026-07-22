@@ -1,9 +1,11 @@
 pub mod brute_force;
 pub mod minmax;
+pub mod opening;
 pub mod random;
 
 pub use brute_force::{BruteForce, MoveAnalysis, MoveScore};
 pub use minmax::MinMax;
+pub use opening::{OPENING_MOVE, Opening, WINNING_OPENINGS};
 pub use random::Random;
 
 use crate::board::{GameState, Move};

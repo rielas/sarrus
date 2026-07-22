@@ -49,12 +49,18 @@ sharpest decision in the game and the one place that metric is blind.
 
 ## Engines
 
-Both implement the `Player` trait.
+All implement the `Player` trait.
 
 | | approach | cost | plays |
 |---|---|---|---|
 | `MinMax` | searches to the end, caching each board's outcome in a transposition table | ~0.3s for the full game, then instant | perfectly |
 | `BruteForce` | counts how many of the 9! full boards still reachable from a move end in the mover's favour | ~10ms table build, ~50ms per opening move | well, not perfectly — it assumes the opponent plays uniformly at random |
+| `Opening<P>` | plays a known winning first move, then delegates to `P` | free | as `P` does, minus its opening blunder |
+
+`Opening` is worth having because the tie at move one has to be broken on
+something, and `BruteForce` breaks it on the best determinant still reachable —
+which lands it on a 1, losing the game before it has begun. `Opening::new(BruteForce::new())`
+is the same engine without that one move. It fixes nothing after it.
 
 `MinMax` stops expanding a node the moment it reaches the best result its side
 could possibly get. Because it only ever cuts off at that extreme, every cached
@@ -82,6 +88,7 @@ src/board.rs             Digit, Board, Outcome, GameState, the determinant
 src/players/mod.rs       the Player trait and play_out
 src/players/minmax.rs    perfect play
 src/players/brute_force.rs
+src/players/opening.rs   a winning first move in front of another engine
 src/players/random.rs
 src/main.rs              the simulation
 examples/openings.rs     the value of every opening move
