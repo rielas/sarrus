@@ -1,5 +1,5 @@
 use matrix::board::{GameState, Outcome};
-use matrix::players::{Opening, Player, Random, play_out};
+use matrix::players::{Book, Player, Random, play_out};
 
 #[derive(Debug, Default)]
 struct SimulationResults {
@@ -74,7 +74,7 @@ fn run_simulation(games: usize, positive: &dyn Player, negative: &dyn Player) ->
 fn main() {
     // The permutation table costs ~10ms and 14MB to build, so the players are
     // created once here and shared by every game rather than rebuilt in the loop.
-    let player_positive = Opening::new(Random {});
+    let player_positive = Book::embedded();
     let player_negative = Random {};
 
     // Every one of the 81 opening moves leaves exactly 20008 favourable
