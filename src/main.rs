@@ -74,13 +74,13 @@ fn run_simulation(games: usize, positive: &dyn Player, negative: &dyn Player) ->
 fn main() {
     // The permutation table costs ~10ms and 14MB to build, so the players are
     // created once here and shared by every game rather than rebuilt in the loop.
-    let player_a = MinMax::new(); // Random {};
-    let player_b = Random {}; // BruteForce::new();
+    let player_a = Random {}; // Random {};
+    let player_b = Random {};
 
     // Every one of the 81 opening moves leaves exactly 20008 favourable
     // completions, so the empty board tells us nothing. One digit placed is
     // enough to spread the scores out.
-    let opening = GameState::new([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let opening = GameState::new([0, 0, 0, 0, 4, 0, 0, 0, 0]);
     opening.report_state();
     // player_b
     //     .analyse(&opening)
