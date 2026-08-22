@@ -5,6 +5,8 @@
 //! Positive moves first on an empty board and wins with perfect play, which
 //! [`players::MinMax`] will confirm in about a third of a second.
 
+pub mod analysis;
 pub mod board;
 pub mod players;
 pub mod symmetry;
+pub mod wasm;

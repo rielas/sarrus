@@ -269,10 +269,7 @@ mod tests {
     fn test_beats_the_other_engines() {
         let book = book();
 
-        for opponent in [
-            &BruteForce::new() as &dyn Player,
-            &Random {} as &dyn Player,
-        ] {
+        for opponent in [&BruteForce::new() as &dyn Player, &Random {} as &dyn Player] {
             for _ in 0..50 {
                 let state = play_out(GameState::new([0; 9]), &book, opponent);
                 assert_eq!(

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the determinant game works</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page prose">
+
+<header>
+    <h1>How it works</h1>
+    <p><a href="index.html">← Back to the game</a></p>
+</header>
+
+<h2>The game</h2>
+<p>
+    Two players fill a 3×3 matrix by alternately placing the digits 1 to 9, each
+    used exactly once. Positive wants the determinant of the finished matrix above
+    zero, Negative wants it below, and exactly zero is a draw. Positive moves
+    first, and on every turn a player chooses both which empty cell to fill and
+    which unused digit to put in it — so the opening has 81 legal moves.
+</p>
+<p>
+    <strong>Positive wins with perfect play.</strong> That is not an estimate: the
+    game has 17,209,234 reachable non-terminal positions, few enough to solve
+    outright, and the solver takes about a third of a second to do it.
+</p>
+
+<h2>Sarrus' rule: the shape you can hold in your head</h2>
+<p>
+    The determinant is three products added and three subtracted — the main
+    diagonal and the anti-diagonal, each with its two wrapped copies.
+</p>
+
+<div class="grid-figure">
+    <span>a</span><span>b</span><span>c</span>
+    <span>d</span><span>e</span><span>f</span>
+    <span>g</span><span>h</span><span>i</span>
+</div>
+
+<table class="facts">
+    <tr><th>added</th><td><code>a·e·i</code></td><td><code>b·f·g</code></td><td><code>c·d·h</code></td></tr>
+    <tr><th>subtracted</th><td><code>c·e·g</code></td><td><code>b·d·i</code></td><td><code>a·f·h</code></td></tr>
+</table>
+
+<p>Two facts follow, and both are checked by the test suite rather than asserted here:</p>
+<ul>
+    <li>
+        <strong>Every cell lies on exactly one added line and exactly one
+        subtracted line.</strong> Every digit you place therefore does one thing
+        for you and one thing against you — which is why the coach always names
+        both lines.
+    </li>
+    <li><strong>Every added line crosses every subtracted line in exactly one cell.</strong></li>
+</ul>
+
+<p>
+    The best board in the game, determinant <strong>412</strong>, is what that
+    reasoning looks like when it goes perfectly — 7, 8 and 9 all on one added line,
+    <code>c-d-h</code>:
+</p>
+
+<div class="grid-figure">
+    <span>1</span><span>4</span><span class="marked">8</span>
+    <span class="marked">7</span><span>2</span><span>6</span>
+    <span>5</span><span class="marked">9</span><span>3</span>
+</div>
+
+<h2>The opening is the sharpest decision in the game</h2>
+<p>
+    36 of the 81 opening moves lose outright. Solving each of them splits them
+    cleanly, and <strong>the cell makes no difference at all</strong> — only the
+    digit does. Row and column 3-cycles are even permutations, so they leave the
+    determinant untouched, and between them they map any cell onto any other.
+    There is no corner/edge/centre theory in this game.
+</p>
+
+<table class="facts">
+    <tr><th>opening digit</th><th>openings</th><th>value</th></tr>
+    <tr><td>4, 5, 6, 7 or 8</td><td>45</td><td>Positive wins</td></tr>
+    <tr><td>1, 2, 3 or 9</td><td>36</td><td>Negative wins</td></tr>
+</table>
+
+<p>
+    No draws. The win is not delicate: after any of the five good digits, none of
+    Negative's 64 replies avoids a Positive win. After a bad one it is Negative who
+    must be precise — opening with a 1, 2, 3 or 9 leaves only 6, 4, 2 and 4 saving
+    replies respectively, so a wrong opening is usually survivable against an
+    imperfect opponent, and never against the solver.
+</p>
+<p>
+    <strong>9 is the trap</strong>, because “bigger is better” is exactly what an
+    opponent will guess. It is also the one place a counting metric is completely
+    blind: every one of the 81 openings leaves exactly 20008 favourable
+    completions out of 40320, so counting rates the winning and the losing moves
+    identically.
+</p>
+
+<h2>Five rules a person can play by</h2>
+<ol>
+    <li>
+        <strong>Move first, and open 5, 6, 7 or 8.</strong> Anywhere — the cell
+        provably does not matter yet. Opening 9 loses, and so do 1, 2 and 3.
+    </li>
+    <li>
+        <strong>Play a big digit only where its subtracted line is already
+        weak.</strong> A 9 sharing a subtracted line with another big digit hands
+        over a term worth hundreds.
+    </li>
+    <li>
+        <strong>Dump 1, 2 and 3 onto subtracted lines that already hold something
+        big.</strong> One small digit is enough to kill a line's product.
+    </li>
+    <li><strong>Aim to finish with 7, 8 and 9 on one added line.</strong></li>
+    <li><strong>Defending, mirror all of it</strong> — build a subtracted line and poison their added lines.</li>
+</ol>
+
+<p>Played by a program, that is worth:</p>
+<table class="facts">
+    <tr><th></th><th>result</th></tr>
+    <tr><td>against random play</td><td>99.5% wins</td></tr>
+    <tr><td>against all 147,456 possible defences</td><td>loses 1,026, or 0.70%</td></tr>
+</table>
+
+<p>
+    Not perfect, but losing needs the opponent to find a precise refutation. That
+    is the “Sarrus rules” opponent in the game.
+</p>
+
+<h2>What the coach is actually telling you</h2>
+<p>
+    Each recommendation is ranked on three things in order, and the explanation
+    walks through all of them.
+</p>
+<ol>
+    <li>
+        <strong>The verdict.</strong> The exact value of the move under perfect
+        play, from the full solve. Win beats draw beats loss, always.
+    </li>
+    <li>
+        <strong>How much room it leaves your opponent.</strong> How many of their
+        replies hold the best result they can still get. This is what decides the
+        recommendation once every move loses — the solver has nothing to say
+        there, but “only two of their replies still win” is real advice.
+    </li>
+    <li>
+        <strong>How forgiving it is.</strong> How many of the boards still
+        reachable finish in your favour. The verdict assumes your opponent is
+        perfect; this is what is left if they are not.
+    </li>
+</ol>
+<p>
+    The heatmap paints each empty cell with the best result available in it, and
+    names the digit that gets it. When a losing move looks better than the winning
+    one by counting lines, the coach says so — that is the mistake the position
+    invites.
+</p>
+
+<h2>The engines you can play</h2>
+<table class="facts">
+    <tr><th>opponent</th><th>how it plays</th></tr>
+    <tr>
+        <td>Perfect</td>
+        <td>
+            A precomputed table of perfect moves for Positive — 9,593 positions,
+            96KB, no search at all — with the full solver behind it everywhere the
+            table does not reach. It never loses a game it should win.
+        </td>
+    </tr>
+    <tr>
+        <td>Counting</td>
+        <td>
+            Counts how many of the 9! full boards still reachable end in its
+            favour. Reasonable, but it assumes you play at random, and it cannot
+            see the opening at all.
+        </td>
+    </tr>
+    <tr>
+        <td>Sarrus rules</td>
+        <td>The five rules above, and nothing else.</td>
+    </tr>
+    <tr><td>Random</td><td>A legal move, uniformly.</td></tr>
+</table>
+
+<p class="note">
+    Everything here is the Rust crate compiled to WebAssembly, running in this tab.
+</p>
+
+</div>
+</body>
+</html>

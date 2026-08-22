@@ -102,6 +102,58 @@ digit exists but says nothing about which cell, and forcing the digit while
 guessing the cell goes wrong more often than counting lines does. Use the rule
 for the opening, where it is complete, and ignore it after that.
 
+## Playing it, against a coach
+
+`web/` is the game in a browser, with the crate compiled to WebAssembly and
+running in the tab — no server, and nothing sent anywhere.
+
+```
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.127
+./build-web.sh
+python3 -m http.server --directory web 8000
+```
+
+You pick a side and an opponent, and at every turn it will tell you what to play
+and why. The interesting part is the *why*, because a solved game can say more
+than "this move wins". `Analyst` in `src/analysis.rs` ranks every legal move on
+three things in order:
+
+1. **Its value under perfect play.** Win beats draw beats loss, from `MinMax`.
+2. **How much room it leaves the opponent** — how many of their replies hold the
+   best result they can still get. This is what decides the recommendation once
+   *every* move loses, which is the position a person is in whenever they take
+   Negative from an empty board. `MinMax` has nothing to say there; "only two of
+   their replies still win" is real advice.
+3. **How forgiving it is** — `BruteForce`'s count of still-reachable boards that
+   finish in the mover's favour. The verdict assumes a perfect opponent; this is
+   what is left if they are not.
+
+`explain` then writes the numbers out, in the Sarrus terms above: which `+` line
+and which `-` line the digit lands on, what each now reads, whether the line it
+costs is already poisoned, and — where one exists — which losing move looks
+*better* than the winning one, which is the mistake that position invites.
+
+Not on move one, though. The Sarrus estimate turns out to be exactly zero for
+all 81 openings, because the cell placed sits on one `+` line and one `-` line
+and the two terms cancel, so the human metric is blind there in precisely the
+way the counting one is. The warning about the 9 is stated outright instead,
+because it is a proven fact and not something either metric could have found.
+
+The same thing in a terminal, for a whole game:
+
+```
+cargo run --release --example coach
+```
+
+Move one costs no search at all: solving all 81 openings is the most expensive
+thing the solver ever does and it has already been done, so the answer is a
+constant, checked against the solver by `test_the_opening_shortcut_matches_the_solver`.
+Everything after it is small. Analysing *every* position of a full game in the
+browser takes 233ms in total and leaves a table of 906,309 positions in 67MB —
+and the single worst call, Negative choosing a reply to an opening, is 218ms of
+that.
+
 ## Engines
 
 All implement the `Player` trait.
@@ -112,6 +164,7 @@ All implement the `Player` trait.
 | `BruteForce` | counts how many of the 9! full boards still reachable from a move end in the mover's favour | ~10ms table build, ~50ms per opening move | well, not perfectly — it assumes the opponent plays uniformly at random |
 | `Opening<P>` | plays a known winning first move, then delegates to `P` | free | as `P` does, minus its opening blunder |
 | `Book` | looks the position up in a precomputed table of perfect moves | ~1µs per move, no search | perfectly, as Positive |
+| `Sarrus` | follows the five rules above and nothing else | free | 99.5% against random play, losing 0.70% of all defences |
 
 `MinMax` stops expanding a node the moment it reaches the best result its side
 could possibly get. Because it only ever cuts off at that extreme, every cached
@@ -181,21 +234,40 @@ cargo run --release --example strategy
 
 Shows where the strategy compresses into rules and where it stops doing so.
 
+```
+cargo run --release --example coach
+```
+
+Plays a game against itself, printing the recommended move and the reasons for
+it at every position — the same text the web app shows.
+
+```
+./build-web.sh && python3 -m http.server --directory web 8000
+```
+
+Builds the browser engine into `web/pkg` and serves the game.
+
 ## Layout
 
 ```
 src/board.rs             Digit, Board, Outcome, GameState, the determinant
 src/symmetry.rs          the 36 maps that leave a determinant alone
+src/analysis.rs          ranks every move, and says why the best one is best
 src/players/mod.rs       the Player trait and play_out
 src/players/minmax.rs    perfect play
 src/players/book.rs      perfect play without searching
+src/players/sarrus.rs    the six lines, and a player that uses nothing else
 src/players/brute_force.rs
 src/players/opening.rs   a winning first move in front of another engine
 src/players/random.rs
+src/wasm.rs              the browser boundary
 src/main.rs              the simulation
 assets/book.bin          the strategy, 9593 positions
+web/                     the game: board, coach, heatmap, and learn.html
+build-web.sh             compiles the crate to wasm32 into web/pkg
 examples/openings.rs     the value of every opening move
 examples/human.rs        the six Sarrus lines, and rules built on them
+examples/coach.rs        the recommendation and its reasons, move by move
 examples/strategy.rs     where the strategy compresses and where it does not
 examples/gen_book.rs     rebuilds assets/book.bin
 ```

@@ -1,13 +1,64 @@
-use dashmap::DashMap;
-
 use crate::board::{Board, GameState, Move, Outcome, board_key, calculate_determinant};
 use crate::players::Player;
+use table::Table;
+
+/// The transposition table, behind interior mutability either way so that
+/// `solve` can take `&self` and still fill it in.
+#[cfg(not(target_arch = "wasm32"))]
+mod table {
+    use crate::board::Outcome;
+    use dashmap::DashMap;
+
+    #[derive(Default)]
+    pub struct Table(DashMap<u64, Outcome>);
+
+    impl Table {
+        pub fn get(&self, key: u64) -> Option<Outcome> {
+            self.0.get(&key).map(|cached| *cached)
+        }
+
+        pub fn insert(&self, key: u64, outcome: Outcome) {
+            self.0.insert(key, outcome);
+        }
+
+        pub fn len(&self) -> usize {
+            self.0.len()
+        }
+    }
+}
+
+/// `DashMap` needs `parking_lot_core`, and so atomics, which the browser build
+/// does not have. It is also not needed there: wasm runs the search on one
+/// thread, where a plain map behind a `RefCell` is both enough and smaller.
+#[cfg(target_arch = "wasm32")]
+mod table {
+    use crate::board::Outcome;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    pub struct Table(RefCell<HashMap<u64, Outcome>>);
+
+    impl Table {
+        pub fn get(&self, key: u64) -> Option<Outcome> {
+            self.0.borrow().get(&key).copied()
+        }
+
+        pub fn insert(&self, key: u64, outcome: Outcome) {
+            self.0.borrow_mut().insert(key, outcome);
+        }
+
+        pub fn len(&self) -> usize {
+            self.0.borrow().len()
+        }
+    }
+}
 
 /// Perfect play, by searching the game to the end. Outcomes are cached per
 /// board, so the table is worth keeping between calls.
 #[derive(Default)]
 pub struct MinMax {
-    table: DashMap<u64, Outcome>,
+    table: Table,
 }
 
 impl MinMax {
@@ -32,8 +83,8 @@ impl MinMax {
         }
 
         let key = board_key(board);
-        if let Some(cached) = self.table.get(&key) {
-            return *cached;
+        if let Some(cached) = self.table.get(key) {
+            return cached;
         }
 
         let positive_to_move = filled % 2 == 0;
@@ -143,7 +194,11 @@ mod tests {
     #[test]
     fn test_self_play_reaches_the_solved_outcome() {
         let player = MinMax::new();
-        let state = play_out(GameState::new([0, 0, 0, 0, 7, 0, 0, 0, 0]), &player, &player);
+        let state = play_out(
+            GameState::new([0, 0, 0, 0, 7, 0, 0, 0, 0]),
+            &player,
+            &player,
+        );
         state.report_history();
         assert_eq!(
             Outcome::from_determinant(state.get_determinant().unwrap()),

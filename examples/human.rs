@@ -2,80 +2,9 @@
 //!
 //! `cargo run --release --example human`
 
-use matrix::board::{Board, Digit, GameState, Move, Outcome, calculate_determinant};
+use matrix::board::{Board, Digit, GameState, Outcome, calculate_determinant};
+use matrix::players::sarrus::{MINUS, PLUS, Sarrus, line_product};
 use matrix::players::{Player, Random, play_out};
-
-/// Sarrus' rule: the determinant is the sum of three products running one way
-/// through the grid minus the sum of three running the other. Every cell sits on
-/// exactly one line of each kind.
-const PLUS: [[usize; 3]; 3] = [[0, 4, 8], [1, 5, 6], [2, 3, 7]];
-const MINUS: [[usize; 3]; 3] = [[2, 4, 6], [1, 3, 8], [0, 5, 7]];
-
-fn product(board: &Board, line: &[usize; 3], fill: Digit) -> Digit {
-    line.iter()
-        .map(|&c| if board[c] == 0 { fill } else { board[c] })
-        .product()
-}
-
-/// The determinant a player would guess at if every gap were an average digit.
-fn estimate(board: &Board) -> Digit {
-    let left: Vec<Digit> = (1..=9).filter(|n| !board.contains(n)).collect();
-    let fill = if left.is_empty() {
-        0
-    } else {
-        left.iter().sum::<Digit>() / left.len() as Digit
-    };
-
-    PLUS.iter().map(|l| product(board, l, fill)).sum::<Digit>()
-        - MINUS.iter().map(|l| product(board, l, fill)).sum::<Digit>()
-}
-
-/// Opens with a safe digit, then just follows the Sarrus estimate. With
-/// `use_reply_rule`, move three also uses the proven answering digit.
-struct Sarrus {
-    use_reply_rule: bool,
-}
-
-impl Player for Sarrus {
-    fn get_move(&self, state: &GameState) -> Option<Move> {
-        if state.board.iter().all(|&x| x == 0) {
-            return Some((4, 5));
-        }
-
-        let positive = state.is_pos_player_turn();
-        let filled = state.board.iter().filter(|&&x| x != 0).count();
-
-        // After 5 in the centre, the digit to answer with depends only on what
-        // Negative played, never on where. The cell is left to the estimate.
-        if self.use_reply_rule && positive && filled == 2 {
-            let theirs = state.board.iter().find(|&&x| x != 0 && x != 5).copied()?;
-            let answer = match theirs {
-                7 | 9 => 8,
-                8 => 7,
-                _ => 9,
-            };
-            return state
-                .get_possible_moves()
-                .into_iter()
-                .filter(|&(_, num)| num == answer)
-                .max_by_key(|&(pos, num)| {
-                    let mut b = state.board;
-                    b[pos] = num;
-                    estimate(&b)
-                });
-        }
-
-        state
-            .get_possible_moves()
-            .into_iter()
-            .max_by_key(|&(pos, num)| {
-                let mut b = state.board;
-                b[pos] = num;
-                let score = estimate(&b);
-                if positive { score } else { -score }
-            })
-    }
-}
 
 fn rate(label: &str, pos: &dyn Player, neg: &dyn Player, games: usize) {
     let (mut p, mut n, mut d) = (0, 0, 0);
@@ -103,8 +32,8 @@ fn main() {
         [1, 2, 3, 4, 5, 6, 7, 8, 9],
         [9, 1, 8, 2, 7, 3, 6, 4, 5],
     ] {
-        let plus: Digit = PLUS.iter().map(|l| product(&board, l, 0)).sum();
-        let minus: Digit = MINUS.iter().map(|l| product(&board, l, 0)).sum();
+        let plus: Digit = PLUS.iter().map(|l| line_product(&board, l, 0)).sum();
+        let minus: Digit = MINUS.iter().map(|l| line_product(&board, l, 0)).sum();
         assert_eq!(plus - minus, calculate_determinant(&board));
     }
     println!("Sarrus decomposition verified: + lines {PLUS:?}, - lines {MINUS:?}\n");

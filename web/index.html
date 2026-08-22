@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>matrix — the determinant game</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+
+<header>
+    <h1>matrix</h1>
+    <p>
+        Fill the grid with the digits 1 to 9, one each, taking turns.
+        <strong>Positive</strong> wants the determinant above zero,
+        <strong>Negative</strong> wants it below, and exactly zero is a draw.
+        The game is solved, so every verdict here is proven rather than guessed.
+        <a href="learn.html">How it works</a>.
+    </p>
+</header>
+
+<div class="controls">
+    <div class="control">
+        <label for="side">You play</label>
+        <select id="side">
+            <option value="positive" selected>Positive (first)</option>
+            <option value="negative">Negative (second)</option>
+        </select>
+    </div>
+    <div class="control">
+        <label for="difficulty">Opponent</label>
+        <select id="difficulty">
+            <option value="perfect" selected>Perfect — never loses a won game</option>
+            <option value="counting">Counting — assumes you play at random</option>
+            <option value="sarrus">Sarrus rules — plays like a person</option>
+            <option value="random">Random</option>
+        </select>
+    </div>
+    <div class="control spacer">
+        <label for="heatmap">Show</label>
+        <button id="heatmap" type="button" aria-pressed="false">Heatmap</button>
+    </div>
+    <div class="control">
+        <label for="hint">Coach</label>
+        <button id="hint" type="button" aria-pressed="false">Hint</button>
+    </div>
+    <div class="control">
+        <label for="restart">&nbsp;</label>
+        <button id="restart" type="button">New game</button>
+    </div>
+</div>
+
+<div class="game">
+    <div class="stack">
+        <div class="panel">
+            <h2>Board</h2>
+            <div class="board" id="board"></div>
+            <div class="tray" id="tray"></div>
+            <p class="turn" id="turn">Loading the engine…</p>
+        </div>
+
+        <div class="panel">
+            <h2>Sarrus' rule</h2>
+            <table class="lines" id="lines">
+                <thead>
+                    <tr><th>Line</th><th>Product</th><th class="value">Value</th></tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+
+        <div class="panel">
+            <h2>Moves</h2>
+            <ul class="log" id="log"></ul>
+        </div>
+    </div>
+
+    <div class="stack">
+        <div class="panel">
+            <h2>Coach</h2>
+            <div class="verdict" id="verdict" data-verdict="none">
+                <span class="icon" aria-hidden="true">·</span>
+                <span id="verdict-text">Loading the engine…</span>
+            </div>
+            <div id="review"></div>
+            <div class="reasons" id="reasons"></div>
+            <div class="legend">
+                <span><i class="swatch win"></i> ✓ wins</span>
+                <span><i class="swatch draw"></i> = draws</span>
+                <span><i class="swatch loss"></i> ✗ loses</span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<p class="note">
+    The engine is the Rust crate compiled to WebAssembly and runs entirely in this
+    tab — nothing is sent anywhere. The first search of a real position takes a
+    moment; after that the transposition table answers instantly.
+</p>
+
+</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

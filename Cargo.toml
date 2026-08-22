@@ -3,11 +3,26 @@ name = "matrix"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
-dashmap = "6.1.0"
 itertools = "0.14"
-rayon = "1.8"
 rand = "0.8"
+# Pinned to the wasm-bindgen CLI that ./build-web.sh runs; the two have to agree.
+wasm-bindgen = "=0.2.127"
+
+# Needs parking_lot_core, and so atomics, which wasm32-unknown-unknown does not
+# have. The browser build is single-threaded and uses a plain map instead.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dashmap = "6.1.0"
+
+# rand reaches for the OS entropy source, which in a browser is the JS one.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+
+[dev-dependencies]
+rayon = "1.8"
 
 [profile.release]
 opt-level = 3

@@ -3,12 +3,14 @@ pub mod brute_force;
 pub mod minmax;
 pub mod opening;
 pub mod random;
+pub mod sarrus;
 
 pub use book::Book;
 pub use brute_force::{BruteForce, MoveAnalysis, MoveScore};
 pub use minmax::MinMax;
 pub use opening::{OPENING_MOVE, Opening, WINNING_OPENINGS};
 pub use random::Random;
+pub use sarrus::{MINUS, PLUS, Sarrus, estimate, line_product};
 
 use crate::board::{GameState, Move};
 

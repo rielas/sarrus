@@ -1,5 +1,4 @@
 use itertools::Itertools;
-use rayon::prelude::*;
 use std::sync::Arc;
 
 use crate::board::{Digit, GameState, Move, calculate_determinant};
@@ -100,17 +99,60 @@ impl BruteForce {
         score
     }
 
+    /// Scores every legal move in a single pass over the table, rather than one
+    /// pass per move.
+    ///
+    /// A completion is reachable from `(pos, num)` exactly when it agrees with
+    /// the board already and holds `num` at `pos`, so one walk can credit every
+    /// move a completion belongs to instead of re-deciding that per candidate.
+    /// Moves come back in [`GameState::get_possible_moves`] order.
+    pub fn score_all(&self, state: &GameState) -> Vec<(Move, MoveScore)> {
+        // Flips the sign of every determinant for the Negative player, so that
+        // "favourable" and "best" mean the same thing for both sides.
+        let sign = if state.is_pos_player_turn() { 1 } else { -1 };
+        let board = state.board;
+        let empty: Vec<usize> = (0..9).filter(|&i| board[i] == 0).collect();
+
+        // Indexed by `pos * 10 + digit`, so a completion is credited by lookup.
+        let mut scores = vec![
+            MoveScore {
+                favourable: 0,
+                best_det: Digit::MIN,
+            };
+            90
+        ];
+
+        for (matrix, det) in self.memo.iter() {
+            if !board.iter().zip(matrix).all(|(m, k)| *m == 0 || m == k) {
+                continue;
+            }
+
+            let det = sign * det;
+            if det <= 0 {
+                continue;
+            }
+
+            for &pos in &empty {
+                let score = &mut scores[pos * 10 + matrix[pos] as usize];
+                score.favourable += 1;
+                score.best_det = score.best_det.max(det);
+            }
+        }
+
+        state
+            .get_possible_moves()
+            .into_iter()
+            .map(|(pos, num)| ((pos, num), scores[pos * 10 + num as usize]))
+            .collect()
+    }
+
     /// Scores every legal move, returning the best and worst for the player to
     /// move. `None` once the board is full.
     pub fn analyse(&self, state: &GameState) -> Option<MoveAnalysis> {
-        let scored: Vec<(Move, MoveScore)> = state
-            .get_possible_moves()
-            .into_par_iter()
-            .map(|candidate| (candidate, self.score_move(state, candidate)))
-            .collect();
+        let scored = self.score_all(state);
 
-        // `reduce` keeps the earlier element on a tie, so the choice does not
-        // depend on the order rayon happened to finish the scores in.
+        // `reduce` keeps the earlier element on a tie, so ties go to the lowest
+        // cell and then the lowest digit rather than to whatever came first.
         let &(best_move, best_score) = scored
             .iter()
             .reduce(|best, current| if current.1 > best.1 { current } else { best })?;
@@ -190,6 +232,43 @@ mod tests {
         }
     }
 
+    /// The one-pass scan has to agree with the per-move one it replaced, move
+    /// for move, on both sides and at several depths.
+    #[test]
+    fn test_score_all_matches_scoring_moves_one_at_a_time() {
+        let player = BruteForce::new();
+
+        for board in [
+            [0, 0, 0, 0, 7, 0, 0, 0, 0],
+            [2, 0, 9, 6, 5, 0, 0, 0, 7],
+            [1, 0, 4, 0, 6, 2, 0, 0, 7],
+            [1, 2, 3, 4, 5, 6, 0, 0, 0],
+        ] {
+            let state = GameState::new(board);
+            let scored = player.score_all(&state);
+
+            assert_eq!(
+                scored.iter().map(|&(mv, _)| mv).collect::<Vec<_>>(),
+                state.get_possible_moves(),
+                "{board:?}: moves came back in a different order"
+            );
+
+            for (mv, score) in scored {
+                assert_eq!(score, player.score_move(&state, mv), "{board:?} at {mv:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_score_all_is_empty_on_a_full_board() {
+        let player = BruteForce::new();
+        assert!(
+            player
+                .score_all(&GameState::new([1, 2, 3, 4, 5, 6, 7, 8, 9]))
+                .is_empty()
+        );
+    }
+
     #[test]
     fn test_analyse_is_none_on_a_full_board() {
         let player = BruteForce::new();
@@ -200,7 +279,11 @@ mod tests {
     #[test]
     fn test_self_play_from_centre_7() {
         let player = BruteForce::new();
-        let state = play_out(GameState::new([0, 0, 0, 0, 7, 0, 0, 0, 0]), &player, &player);
+        let state = play_out(
+            GameState::new([0, 0, 0, 0, 7, 0, 0, 0, 0]),
+            &player,
+            &player,
+        );
         state.report_state();
         // Counting favourable completions is not perfect play, but here it does
         // reach the outcome perfect play gives.
