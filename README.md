@@ -104,8 +104,11 @@ for the opening, where it is complete, and ignore it after that.
 
 ## Playing it, against a coach
 
+**Play it at <https://rielas.github.io/sarrus/>.**
+
 `web/` is the game in a browser, with the crate compiled to WebAssembly and
 running in the tab — no server, and nothing sent anywhere.
+Pushing to `main` republishes it, through `.github/workflows/pages.yml`.
 
 ```
 rustup target add wasm32-unknown-unknown

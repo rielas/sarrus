@@ -116,6 +116,11 @@ header p {
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
+    max-width: 100%;
+}
+
+.control select {
+    max-width: 100%;
 }
 
 .control label {
