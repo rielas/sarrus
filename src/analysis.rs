@@ -13,7 +13,7 @@ use std::cmp::Reverse;
 
 use crate::board::{Board, Digit, GameState, Move, Outcome};
 use crate::players::sarrus::{
-    MINUS, PLUS, cell_name, estimate, line_name, minus_line_of, plus_line_of,
+    MINUS, PLUS, cell_name, estimate, line_name, line_product, minus_line_of, plus_line_of,
 };
 use crate::players::{BruteForce, MinMax, WINNING_OPENINGS};
 
@@ -331,6 +331,31 @@ fn list(digits: &[Digit]) -> String {
     }
 }
 
+/// One of `digits`, as advice: "the 2", "a 1 or 3", "a 1, 2 or 3".
+fn any_of(digits: &[Digit]) -> String {
+    match digits {
+        [] => String::new(),
+        [only] => format!("the {only}"),
+        [rest @ .., last] => format!(
+            "a {} or {last}",
+            rest.iter()
+                .map(|d| d.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// 1, 2 and 3: one of them on a line is enough to kill its product.
+fn is_small(digit: Digit) -> bool {
+    digit <= 3
+}
+
+/// 7, 8 and 9: the digits a line is built from.
+fn is_big(digit: Digit) -> bool {
+    digit >= 7
+}
+
 /// Why `mv` is worth playing in `board`, in sentences.
 ///
 /// Every claim comes from a number in `analysis`: the verdict and the counts
@@ -452,54 +477,131 @@ pub fn explain(analysis: &Analysis, mv: Move, board: &Board) -> Vec<String> {
     } else {
         (minus, plus, "-", "+")
     };
+    let gain_line = format!("{gain_sign} line {}", line_name(gain));
+    let cost_line = format!("{cost_sign} line {}", line_name(cost));
 
     let mut after = *board;
     after[pos] = digit;
 
     out.push(format!(
-        "{cell} lies on {gain_sign} line {} and {cost_sign} line {} — every cell lies on \
-         exactly one of each, so the {digit} does one thing for {mover} and one against. \
-         They now read {} and {}.",
-        line_name(gain),
-        line_name(cost),
+        "{cell} lies on {gain_line} and {cost_line} — every cell lies on exactly one of each, \
+         so the {digit} does one thing for {mover} and one against. They now read {} and {}.",
         line_terms(&after, gain),
         line_terms(&after, cost),
     ));
 
-    let helping = placed_on(&after, gain, pos);
-    let hurting = placed_on(&after, cost, pos);
+    // A digit multiplies both of its lines, so what it is for depends on its
+    // size: a small one is played to hold the opponent's line down and pays on
+    // the mover's own, a bigger one is played to build the mover's line and
+    // pays on the opponent's. Two other digits on a line means the move just
+    // completed it, and then there is a product to state and nothing to hope.
+    let on_gain = placed_on(&after, gain, pos);
+    let on_cost = placed_on(&after, cost, pos);
+    let small_left: Vec<Digit> = (1..=3).filter(|d| !after.contains(d)).collect();
 
-    if let Some(&small) = hurting.iter().find(|&&d| d <= 3) {
-        out.push(format!(
-            "The line it costs is already poisoned by the {small}, so a big digit is nearly \
-             free there — one small digit is enough to kill a line's product."
-        ));
-    } else if let Some(&big) = hurting.iter().find(|&&d| d >= 7) {
-        out.push(format!(
-            "The {big} already on that line is the cost, though: a big digit on the line \
-             {mover} is subtracting is worth hundreds to {opponent}."
-        ));
-    } else if hurting.is_empty() {
-        out.push(format!(
-            "Nothing is on the line it costs yet, so the damage is still {mover}'s to \
-             control — dump a 1, 2 or 3 there next."
-        ));
-    }
+    // Whichever line is spoken of second, when the move completes both.
+    let also = |first_done: bool| if first_done { "It also" } else { "That" };
 
-    let big_on_gain: Vec<Digit> = gain.iter().map(|&c| after[c]).filter(|&d| d >= 7).collect();
-    let helpful: Vec<Digit> = helping.into_iter().filter(|&d| d >= 4).collect();
+    let cost_note = if on_cost.len() == 2 {
+        Some(format!(
+            "{} completes {cost_line}, worth {} to {opponent}.",
+            also(!is_small(digit) && on_gain.len() == 2),
+            line_product(&after, cost, 1)
+        ))
+    } else if is_small(digit) {
+        Some(match on_cost.first() {
+            Some(&small) if is_small(small) => format!(
+                "The {small} was already holding {cost_line} down, so the {digit} takes \
+                 little more from {opponent} there."
+            ),
+            Some(&other) => format!(
+                "That is what a small digit is for: the {other} on {cost_line} counts for \
+                 {opponent}, and it is now multiplied by {digit} — one small digit is enough \
+                 to kill a line's product."
+            ),
+            None => format!(
+                "That is what a small digit is for: {cost_line} counts for {opponent}, and \
+                 whatever lands on it is now multiplied by {digit}."
+            ),
+        })
+    } else {
+        match on_cost.first() {
+            Some(&small) if is_small(small) => Some(format!(
+                "The line it costs, {cost_line}, is already poisoned by the {small}, so {} is \
+                 nearly free there — one small digit is enough to kill a line's product.",
+                if is_big(digit) {
+                    "a big digit".to_string()
+                } else {
+                    format!("the {digit}")
+                }
+            )),
+            Some(&big) if is_big(big) => Some(format!(
+                "The {big} already on {cost_line} is the cost: that line counts for \
+                 {opponent}, and the {digit} multiplies it."
+            )),
+            Some(_) => None,
+            None if small_left.is_empty() => Some(format!(
+                "Nothing else is on {cost_line} yet, and with 1, 2 and 3 all placed no digit \
+                 left can hold it down."
+            )),
+            None => Some(format!(
+                "Nothing else is on {cost_line} yet, so the cost can still be contained: {} \
+                 there would hold it down.",
+                any_of(&small_left)
+            )),
+        }
+    };
 
-    if big_on_gain.len() >= 2 {
-        out.push(format!(
-            "That puts {} on one {gain_sign} line. The best board in the game, determinant \
-             412, is what this looks like when it goes perfectly: 7, 8 and 9 all on one line.",
-            list(&big_on_gain),
-        ));
-    } else if !helpful.is_empty() {
-        out.push(format!(
-            "It multiplies into a line already holding {}.",
-            list(&helpful)
-        ));
+    let gain_note = if on_gain.len() == 2 {
+        Some(format!(
+            "{} completes {gain_line}, worth {} to {mover}.",
+            also(is_small(digit) && on_cost.len() == 2),
+            line_product(&after, gain, 1)
+        ))
+    } else if is_small(digit) {
+        Some(match on_gain.first() {
+            Some(&small) if is_small(small) => format!(
+                "The {small} was already holding {mover}'s own {gain_line} down, so little is \
+                 lost there."
+            ),
+            Some(&other) => format!(
+                "The price is on {mover}'s own {gain_line}, where the {other} is now \
+                 multiplied by {digit}."
+            ),
+            None => {
+                format!("The price is that {mover}'s own {gain_line} is held down the same way.")
+            }
+        })
+    } else {
+        match on_gain.first() {
+            Some(&small) if is_small(small) => Some(format!(
+                "The {small} already on {gain_line} means the {digit} earns little there."
+            )),
+            Some(&big) if is_big(big) && is_big(digit) => {
+                let together: Vec<Digit> =
+                    gain.iter().map(|&c| after[c]).filter(|&d| d != 0).collect();
+                Some(format!(
+                    "That puts {} on one {gain_sign} line. The best board in the game for \
+                     {mover}, determinant {}, is what this looks like when it goes perfectly: \
+                     7, 8 and 9 all on one line.",
+                    list(&together),
+                    if analysis.positive_to_move { 412 } else { -412 },
+                ))
+            }
+            Some(&other) => Some(format!(
+                "It multiplies into a line already holding {other}."
+            )),
+            None => None,
+        }
+    };
+
+    // Purpose first, then price.
+    if is_small(digit) {
+        out.extend(cost_note);
+        out.extend(gain_note);
+    } else {
+        out.extend(gain_note);
+        out.extend(cost_note);
     }
 
     // The mistake the position invites.
@@ -804,6 +906,279 @@ mod tests {
         }
 
         assert!(state.get_determinant().unwrap() > 0, "Positive should win");
+    }
+
+    /// The digit a sentence names straight after `marker`.
+    fn digit_after(sentence: &str, marker: &str) -> Option<Digit> {
+        let rest = &sentence[sentence.find(marker)? + marker.len()..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    }
+
+    /// The line a sentence names, as its cells: the first `x-y-z` after the
+    /// word, since "the line it costs" says the word without naming one.
+    fn line_named(sentence: &str) -> Option<[usize; 3]> {
+        sentence.match_indices(" line ").find_map(|(at, word)| {
+            let name = sentence
+                .get(at + word.len()..at + word.len() + 5)?
+                .as_bytes();
+            let cell = |i: usize| {
+                (b'a'..=b'i')
+                    .contains(&name[i])
+                    .then(|| (name[i] - b'a') as usize)
+            };
+            (name[1] == b'-' && name[3] == b'-').then_some(())?;
+            Some([cell(0)?, cell(2)?, cell(4)?])
+        })
+    }
+
+    /// Checks what the sentences about `mv` say of its two lines against the
+    /// board itself, and returns the claims it found so the caller can tell
+    /// that each kind was actually met.
+    fn check_line_sentences(board: &Board, mv: Move, sentences: &[String]) -> Vec<&'static str> {
+        let (pos, digit) = mv;
+        let positive = GameState::new(*board).is_pos_player_turn();
+        let mut after = *board;
+        after[pos] = digit;
+
+        let plus = PLUS[plus_line_of(pos)];
+        let minus = MINUS[minus_line_of(pos)];
+        let (gain, cost) = if positive {
+            (plus, minus)
+        } else {
+            (minus, plus)
+        };
+        let others = |line: [usize; 3]| -> Vec<Digit> {
+            line.iter()
+                .filter(|&&c| c != pos && after[c] != 0)
+                .map(|&c| after[c])
+                .collect()
+        };
+        let (on_gain, on_cost) = (others(gain), others(cost));
+
+        let mut seen = Vec::new();
+
+        for s in sentences {
+            let context = format!("{board:?} {mv:?}: {s}");
+            let mut claims = |marker: &'static str| {
+                let found = s.contains(marker);
+                if found {
+                    seen.push(marker);
+                }
+                found
+            };
+
+            if claims("Nothing else is on") {
+                assert_eq!(line_named(s), Some(cost), "{context}");
+                assert!(on_cost.is_empty(), "{context}");
+                assert!(digit > 3, "{context}");
+            }
+            if claims("would hold it down") {
+                let advice = &s[s.find(':').expect("the advice follows a colon")..];
+                let named: Vec<Digit> = advice
+                    .chars()
+                    .filter_map(|c| c.to_digit(10))
+                    .map(|d| d as Digit)
+                    .collect();
+                assert!(!named.is_empty(), "{context}");
+                for d in named {
+                    assert!(d <= 3 && !after.contains(&d), "{d} is gone. {context}");
+                }
+            }
+            if claims("all placed") {
+                assert!((1..=3).all(|d| after.contains(&d)), "{context}");
+            }
+            if claims(" completes ") {
+                let line = line_named(s).expect("a completed line is named");
+                assert!(line == gain || line == cost, "{context}");
+                assert!(line.iter().all(|&c| after[c] != 0), "{context}");
+                assert_eq!(
+                    digit_after(s, "worth "),
+                    Some(line.iter().map(|&c| after[c]).product()),
+                    "{context}"
+                );
+                let owner = if PLUS.contains(&line) {
+                    "to Positive."
+                } else {
+                    "to Negative."
+                };
+                assert!(s.ends_with(owner), "{context}");
+            }
+            if claims("what a small digit is for") {
+                assert_eq!(line_named(s), Some(cost), "{context}");
+                assert!(digit <= 3, "{context}");
+                assert_eq!(digit_after(s, "multiplied by "), Some(digit), "{context}");
+                if let Some(other) = digit_after(s, "for: the ") {
+                    assert_eq!(on_cost, [other], "{context}");
+                } else {
+                    assert!(on_cost.is_empty(), "{context}");
+                }
+            }
+            if claims("The price is") {
+                assert_eq!(line_named(s), Some(gain), "{context}");
+                assert!(digit <= 3, "{context}");
+                if let Some(other) = digit_after(s, "where the ") {
+                    assert_eq!(on_gain, [other], "{context}");
+                    assert!(other > 3, "{context}");
+                } else {
+                    assert!(on_gain.is_empty(), "{context}");
+                }
+            }
+            if claims("was already holding") {
+                let line = line_named(s).expect("the line held down is named");
+                let small = digit_after(s, "The ").expect("the digit holding it is named");
+                assert!(digit <= 3 && small <= 3, "{context}");
+                assert_eq!(others(line), [small], "{context}");
+            }
+            if claims("is already poisoned by the ") {
+                let small = digit_after(s, "poisoned by the ").unwrap();
+                assert_eq!(line_named(s), Some(cost), "{context}");
+                assert!(digit > 3 && small <= 3, "{context}");
+                assert_eq!(on_cost, [small], "{context}");
+            }
+            if claims("is the cost:") {
+                let big = digit_after(s, "The ").unwrap();
+                assert_eq!(line_named(s), Some(cost), "{context}");
+                assert!(digit > 3 && big >= 7, "{context}");
+                assert_eq!(on_cost, [big], "{context}");
+            }
+            if claims("earns little there") {
+                let small = digit_after(s, "The ").unwrap();
+                assert_eq!(line_named(s), Some(gain), "{context}");
+                assert!(digit > 3 && small <= 3, "{context}");
+                assert_eq!(on_gain, [small], "{context}");
+            }
+            if claims("That puts ") {
+                assert!(digit >= 7, "{context}");
+                assert!(on_gain.len() == 1 && on_gain[0] >= 7, "{context}");
+                assert!(s.contains(&on_gain[0].to_string()), "{context}");
+                let best = if positive {
+                    "determinant 412,"
+                } else {
+                    "determinant -412,"
+                };
+                assert!(s.contains(best), "{context}");
+            }
+            if claims("a line already holding ") {
+                let other = digit_after(s, "a line already holding ").unwrap();
+                assert!(digit > 3 && other > 3, "{context}");
+                assert_eq!(on_gain, [other], "{context}");
+            }
+        }
+
+        seen
+    }
+
+    /// The two positions the live game was caught contradicting itself in: a
+    /// small digit described as if it were a big one.
+    #[test]
+    fn test_a_small_digit_is_explained_as_a_small_digit() {
+        let analyst = Analyst::new();
+
+        // Negative answers 4 at a with 1 at f.
+        let board = [4, 0, 0, 0, 0, 0, 0, 0, 0];
+        let analysis = analyst.analyse(&GameState::new(board)).unwrap();
+        let sentences = explain(&analysis, (5, 1), &board);
+        assert!(
+            sentences.contains(
+                &"That is what a small digit is for: + line b-f-g counts for Positive, and \
+                  whatever lands on it is now multiplied by 1."
+                    .to_string()
+            ),
+            "{sentences:?}"
+        );
+        assert!(
+            sentences.contains(
+                &"The price is on Negative's own - line a-f-h, where the 4 is now multiplied \
+                  by 1."
+                    .to_string()
+            ),
+            "{sentences:?}"
+        );
+
+        // Positive plays 2 at i next to 1 at a and 9 at e.
+        let board = [1, 0, 0, 0, 9, 0, 0, 0, 0];
+        let analysis = analyst.analyse(&GameState::new(board)).unwrap();
+        let sentences = explain(&analysis, (8, 2), &board);
+        assert!(
+            sentences.contains(&"That completes + line a-e-i, worth 18 to Positive.".to_string()),
+            "{sentences:?}"
+        );
+
+        for sentences in [
+            explain(&analysis, (8, 2), &board),
+            explain(
+                &analyst
+                    .analyse(&GameState::new([4, 0, 0, 0, 0, 0, 0, 0, 0]))
+                    .unwrap(),
+                (5, 1),
+                &[4, 0, 0, 0, 0, 0, 0, 0, 0],
+            ),
+        ] {
+            for s in &sentences {
+                assert!(!s.contains("Nothing"), "{s}");
+                assert!(!s.contains("already holding"), "{s}");
+            }
+        }
+    }
+
+    /// Every legal move in every position two moves into a game that opened in
+    /// the centre, and then on down to the last move along a line of play that
+    /// is different for each: what is said about the two lines has to be true
+    /// of the board it is shown beside, and every kind of claim has to come up.
+    #[test]
+    fn test_the_line_sentences_agree_with_the_board() {
+        let analyst = Analyst::new();
+        let mut seen: Vec<&'static str> = Vec::new();
+        let mut check_all = |state: &GameState| -> Analysis {
+            let analysis = analyst.analyse(state).unwrap();
+            for report in &analysis.moves {
+                let sentences = explain(&analysis, report.mv, &state.board);
+                for claim in check_line_sentences(&state.board, report.mv, &sentences) {
+                    if !seen.contains(&claim) {
+                        seen.push(claim);
+                    }
+                }
+            }
+            analysis
+        };
+
+        let mut walks = 0;
+        for digit in 1..=9 {
+            let opened = GameState::new([0; 9]).make_move(4, digit);
+            let replies = check_all(&opened);
+
+            for reply in &replies.moves {
+                let mut state = opened.make_move(reply.cell(), reply.digit());
+                walks += 1;
+
+                while !state.is_game_over() {
+                    let analysis = check_all(&state);
+                    let next = analysis.moves[walks % analysis.moves.len()].mv;
+                    state = state.make_move(next.0, next.1);
+                }
+            }
+        }
+
+        assert_eq!(walks, 9 * 64);
+        for claim in [
+            "Nothing else is on",
+            "would hold it down",
+            "all placed",
+            " completes ",
+            "what a small digit is for",
+            "The price is",
+            "was already holding",
+            "is already poisoned by the ",
+            "is the cost:",
+            "earns little there",
+            "That puts ",
+            "a line already holding ",
+        ] {
+            assert!(seen.contains(&claim), "never said: {claim}");
+        }
     }
 
     /// Following the recommendation from an empty board has to beat perfect
