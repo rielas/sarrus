@@ -208,6 +208,20 @@ the hard part, and does not compress; usually only one to three of the seven
 free cells still win. Beyond move 3 no rule like this survives — `strategy`
 prints the evidence.
 
+## The proof, in Lean
+
+`lean/` proves the two headline claims in Lean 4, checked by its kernel rather
+than by this crate: Positive wins from an empty board against every defence, and
+an opening wins exactly when its digit is 4 to 8, whatever the cell. The winning
+strategy it checks is the one `Book` plays.
+
+```
+cd lean && lake build
+```
+
+It takes about 85 seconds and 6GB of memory. `lean/README.md` says what to read
+in order to trust it, and what it leaves out.
+
 ## Running
 
 ```
@@ -270,4 +284,5 @@ examples/human.rs        the six Sarrus lines, and rules built on them
 examples/coach.rs        the recommendation and its reasons, move by move
 examples/strategy.rs     where the strategy compresses and where it does not
 examples/gen_book.rs     rebuilds assets/book.bin
+lean/                    the proof that Positive wins, and which openings do
 ```

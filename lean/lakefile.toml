@@ -1,0 +1,5 @@
+name = "DetGame"
+defaultTargets = ["DetGame"]
+
+[[lean_lib]]
+name = "DetGame"
