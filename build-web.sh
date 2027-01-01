@@ -2,7 +2,7 @@
 # Builds the browser engine into web/pkg.
 #
 #   rustup target add wasm32-unknown-unknown
-#   cargo install wasm-bindgen-cli --version 0.2.127
+#   cargo install wasm-bindgen-cli --version 0.2.130
 #
 # The CLI version has to match the wasm-bindgen pinned in Cargo.toml.
 
